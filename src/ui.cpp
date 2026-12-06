@@ -1,0 +1,2750 @@
+// =====================================================================
+//  ui.cpp — LVGL v8.3 arayüzü: başlık çubuğu + SAAT (+ hava durumu) / YAYILIM /
+//           DX CLUSTER / BANT PLANI / AYARLAR sekmeleri. Karanlık tema.
+//
+//  Metinler UTF-8 Türkçe; fontlar src/fonts (Türkçe glifli Montserrat,
+//  tools/gen_fonts.ps1). Bu dosyadaki her şey LVGL görevinde (Arduino loop,
+//  çekirdek 1) çalışır. Ağ/web görevleri buraya dokunmaz; değişiklikleri
+//  sürüm sayaçlarıyla (g_settingsVersion, g_spotVersion, g_wifiListVersion,
+//  g_solarVersion) bildirir, uiTick() bunlara bakıp ekranı tazeler.
+// =====================================================================
+#include "ui.h"
+#include "app_state.h"
+#include "station.h"
+#include "wifi_store.h"
+#include "config.h"
+#include "pano_parse.h"
+#include "bandplan.h"
+#include "dxfilter.h"
+#include "spotgeo.h"
+#include "autonav.h"
+#include "wxparse.h"
+#include "opinfo.h"
+#include "trkb.h"
+#include "dispset.h"
+#include "fonts/fonts.h"
+#include "board.h"
+#include "battery_mon.h"
+#include "graymap.h"
+#include "satpass.h"
+#include "sat.h"
+#include "aprs_is.h"
+#include <lvgl.h>
+#include <WiFi.h>
+#include <time.h>
+#include <esp_heap_caps.h>
+
+#ifndef LOCAL_TZ_SHORT
+#define LOCAL_TZ_SHORT "TA"      // eski config.h'ler için
+#endif
+
+// ---- Renkler ----
+#define COL_BG       lv_color_hex(0x0B0F14)
+#define COL_PANEL    lv_color_hex(0x161C24)
+#define COL_TEXT     lv_color_hex(0xE6EDF3)
+#define COL_DIM      lv_color_hex(0x8B98A5)
+#define COL_ACCENT   lv_color_hex(0x4FC3F7)
+#define COL_GOOD     lv_color_hex(0x2E9E44)
+#define COL_FAIR     lv_color_hex(0xC99A06)
+#define COL_POOR     lv_color_hex(0xC62828)
+#define COL_UNKNOWN  lv_color_hex(0x37474F)
+
+#define TAB_SAAT  0
+#define TAB_YAY   1
+#define TAB_DX    2
+#define TAB_BP    3
+#define TAB_SAT   4
+#define TAB_APRS  5
+#define TAB_SET   6        // lib/autonav AN_CYCLE_TABS = 6 (AYARLAR gezinmeye girmez)
+
+// ---------------------------------------------------------------------
+//  Nesneler
+// ---------------------------------------------------------------------
+static lv_obj_t *s_main;                 // ana ekran (açılış bayrağından sonra yüklenir)
+static lv_obj_t *hdrCall, *hdrLoc, *hdrUtc, *hdrStatus;
+static lv_obj_t *clkUtcTime, *clkUtcDate, *clkLocTime, *clkLocDate, *clkInfo, *clkSun;
+static lv_obj_t *solVal[5];          // SFI, SSN, A, K, X-ray
+static lv_obj_t *solBandDay[SOLAR_BAND_COUNT], *solBandNight[SOLAR_BAND_COUNT];
+static lv_obj_t *solInfo;
+static void extShowControls(const Settings &s);   // harita/uydu/APRS/bildirim ayarları
+static lv_obj_t *dxFilter, *dxMode, *dxCallTa, *dxTable, *dxCount;
+static lv_obj_t *setInfo, *setTab;
+static lv_obj_t *s_tabview;
+static lv_obj_t *bpBtns, *bpTable, *bpInfo;
+static lv_obj_t *s_kb;                   // ortak ekran klavyesi (üst katmanda)
+
+// İstasyon konumu (yön/mesafe için), ayar değişince yenilenir
+static double s_myLat = 0, s_myLon = 0;
+
+// ---------------------------------------------------------------------
+//  Yardımcılar
+// ---------------------------------------------------------------------
+static lv_obj_t *mkLabel(lv_obj_t *parent, const lv_font_t *font, lv_color_t col, const char *txt) {
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, col, 0);
+    lv_label_set_text(l, txt);
+    return l;
+}
+
+static lv_obj_t *mkPanel(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h) {
+    lv_obj_t *p = lv_obj_create(parent);
+    lv_obj_set_pos(p, x, y);
+    lv_obj_set_size(p, w, h);
+    lv_obj_set_style_bg_color(p, COL_PANEL, 0);
+    lv_obj_set_style_border_width(p, 0, 0);
+    lv_obj_set_style_radius(p, 10, 0);
+    lv_obj_set_style_pad_all(p, 8, 0);
+    lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+    return p;
+}
+
+static lv_obj_t *mkBtn(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h,
+                       const char *txt, lv_event_cb_t cb, lv_color_t col, void *ud = nullptr) {
+    lv_obj_t *b = lv_btn_create(parent);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_style_bg_color(b, col, 0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+    lv_obj_t *l = mkLabel(b, &font_tr_20, COL_TEXT, txt);
+    lv_obj_center(l);
+    return b;
+}
+
+static lv_color_t condColor(const char *c) {
+    if (!strcasecmp(c, "Good")) return COL_GOOD;
+    if (!strcasecmp(c, "Fair")) return COL_FAIR;
+    if (!strcasecmp(c, "Poor")) return COL_POOR;
+    return COL_UNKNOWN;
+}
+// hamqsl'in İngilizce koşul adı -> ekranda Türkçe
+static const char *condText(const char *c) {
+    if (!strcasecmp(c, "Good")) return "İyi";
+    if (!strcasecmp(c, "Fair")) return "Orta";
+    if (!strcasecmp(c, "Poor")) return "Zayıf";
+    return c[0] ? c : "-";
+}
+
+static void refreshStationPos() {
+    Settings s = settingsGet();
+    stationLatLon(s, s_myLat, s_myLon);
+}
+
+// ---------------------------------------------------------------------
+//  Ortak ekran klavyesi (Türkçe Q, lib/trkb)
+// ---------------------------------------------------------------------
+// lib/trkb simge baytları LVGL ile aynı mı (derleme anında)
+static constexpr bool cstrEq(const char *a, const char *b) { return *a == *b && (*a == 0 || cstrEq(a + 1, b + 1)); }
+static_assert(cstrEq(TRKB_SYM_BACKSPACE, LV_SYMBOL_BACKSPACE), "trkb simge");
+static_assert(cstrEq(TRKB_SYM_NEW_LINE, LV_SYMBOL_NEW_LINE), "trkb simge");
+static_assert(cstrEq(TRKB_SYM_KEYBOARD, LV_SYMBOL_KEYBOARD), "trkb simge");
+static_assert(cstrEq(TRKB_SYM_LEFT, LV_SYMBOL_LEFT), "trkb simge");
+static_assert(cstrEq(TRKB_SYM_RIGHT, LV_SYMBOL_RIGHT), "trkb simge");
+static_assert(cstrEq(TRKB_SYM_OK, LV_SYMBOL_OK), "trkb simge");
+
+// Düğme genişlik/bayrakları (LVGL varsayılan klavyesiyle aynı mantık); küçük ve
+// büyük harf haritası aynı yapıda olduğundan tek tablo. Satırlar: 14 / 13 / 14 / 5.
+#define KB_F   LV_KEYBOARD_CTRL_BTN_FLAGS
+#define KB_C   LV_BTNMATRIX_CTRL_CHECKED
+#define KB_B(w) (LV_BTNMATRIX_CTRL_POPOVER | (w))
+static const lv_btnmatrix_ctrl_t kbCtrlTr[TRKB_BTN_COUNT] = {
+    KB_F | 5, KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_B(4), KB_C | 7,
+    KB_F | 6, KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_B(3), KB_C | 7,
+    KB_C | KB_B(1), KB_C | KB_B(1), KB_B(1), KB_B(1), KB_B(1), KB_B(1), KB_B(1), KB_B(1), KB_B(1), KB_B(1), KB_B(1),
+    KB_C | KB_B(1), KB_C | KB_B(1), KB_C | KB_B(1),
+    KB_F | 2, KB_C | 2, 6, KB_C | 2, KB_F | 2
+};
+
+static void kbHide() {
+    if (!s_kb) return;
+    lv_keyboard_set_textarea(s_kb, nullptr);
+    lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
+    if (setTab) lv_obj_set_style_pad_bottom(setTab, 6, 0);
+}
+
+static void kbEvent(lv_event_t *e) {
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_READY || c == LV_EVENT_CANCEL) kbHide();
+}
+
+// Metin kutusuna dokunulunca klavyeyi aç; mod: user_data (lv_keyboard_mode_t)
+static void taFocus(lv_event_t *e) {
+    lv_obj_t *ta = lv_event_get_target(e);
+    lv_keyboard_mode_t mode = (lv_keyboard_mode_t)(uintptr_t)lv_event_get_user_data(e);
+    lv_keyboard_set_mode(s_kb, mode);
+    lv_keyboard_set_textarea(s_kb, ta);
+    lv_obj_clear_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_kb);
+    // AYARLAR uzun bir sayfa: klavye (alt 230 px) kutuyu örtmesin. Altta boşluk
+    // aç ve kutuyu sekmenin en üstüne (başlık etiketi görünür kalsın) kaydır.
+    // Sekmenin görünen yüksekliği 374 px; klavye üstünde 144 px kalır: başlık
+    // (20) + kutu (44) rahat sığar. scroll_to_view yetmez: kutu sekmede görünür
+    // sayıldığında kaydırmaz ama klavyenin altında kalabilir.
+    bool inSet = false;
+    for (lv_obj_t *o = lv_obj_get_parent(ta); o; o = lv_obj_get_parent(o))
+        if (o == setTab) { inSet = true; break; }
+    if (setTab && inSet) {
+        lv_obj_set_style_pad_bottom(setTab, 240, 0);
+        lv_obj_update_layout(setTab);
+        lv_coord_t yIn = ta->coords.y1 - setTab->coords.y1 + lv_obj_get_scroll_y(setTab);
+        lv_coord_t target = yIn - 30;            // 30: kutunun başlık etiketi + pay
+        if (target < 0) target = 0;
+        lv_obj_scroll_to_y(setTab, target, LV_ANIM_ON);
+    }
+}
+
+static lv_obj_t *mkTa(lv_obj_t *parent, lv_coord_t x, lv_coord_t y, lv_coord_t w, const char *title,
+                      size_t maxLen, lv_keyboard_mode_t mode) {
+    if (title) {
+        lv_obj_t *l = mkLabel(parent, &font_tr_16, COL_DIM, title);
+        lv_obj_set_pos(l, x, y);
+    }
+    lv_obj_t *ta = lv_textarea_create(parent);
+    lv_textarea_set_one_line(ta, true);
+    lv_textarea_set_max_length(ta, maxLen);
+    lv_obj_set_style_text_font(ta, &font_tr_20, 0);
+    lv_obj_set_pos(ta, x, y + (title ? 20 : 0));
+    lv_obj_set_size(ta, w, 44);
+    lv_obj_add_event_cb(ta, taFocus, LV_EVENT_FOCUSED, (void *)(uintptr_t)mode);
+    lv_obj_add_event_cb(ta, taFocus, LV_EVENT_CLICKED, (void *)(uintptr_t)mode);
+    return ta;
+}
+
+// ---------------------------------------------------------------------
+//  Başlık çubuğu
+// ---------------------------------------------------------------------
+// Lokatörü çağrının sağına, taban çizgileri hizalı koy. Etiketin alt kenarı
+// ile taban çizgisi arası = font->base_line; alt kenarlar hizalanıp fark kadar
+// kaydırılır (font_tr_28: 6, font_tr_20: 5 -> 1 px aşağı).
+static void hdrAlignLoc() {
+    const lv_font_t *fc = lv_obj_get_style_text_font(hdrCall, 0);
+    const lv_font_t *fl = lv_obj_get_style_text_font(hdrLoc, 0);
+    lv_obj_update_layout(hdrCall);
+    lv_obj_align_to(hdrLoc, hdrCall, LV_ALIGN_OUT_RIGHT_BOTTOM, 10, fl->base_line - fc->base_line);
+}
+
+// Üst çubuk yerleşimi (iç alan 776 px): saat iç alan ortası + 40'ta ortalı.
+// Sol grup (çağrı + lokatör) saatin en geniş hâlinin solunda, sağ grup
+// (durum) sağında kalmalı; aksi hâlde metinler üst üste biner.
+static const lv_coord_t HDR_W = 800 - 2 * 12;
+static const lv_coord_t HDR_GAP = 12;
+static lv_coord_t s_hdrClockHalf = 0;   // "00:00 UTC" genişliğinin yarısı (+pay)
+
+static lv_coord_t hdrTextW(const char *txt, const lv_font_t *f, lv_text_flag_t fl = LV_TEXT_FLAG_NONE) {
+    lv_point_t sz;
+    lv_txt_get_size(&sz, txt, f, 0, 0, LV_COORD_MAX, fl);
+    return sz.x;
+}
+static lv_coord_t hdrLeftBudget()  { return HDR_W / 2 + 40 - s_hdrClockHalf - HDR_GAP; }
+static lv_coord_t hdrRightBudget() { return HDR_W - (HDR_W / 2 + 40 + s_hdrClockHalf + HDR_GAP); }
+
+// Sığmazsa önce lokatör gizlenir, yine sığmazsa çağrı "…" ile kısaltılır.
+static void hdrSetCallLoc(const char *call, const char *loc) {
+    if (strcmp(lv_label_get_text(hdrCall), call) == 0 && strcmp(lv_label_get_text(hdrLoc), loc) == 0) return;
+    lv_label_set_text(hdrCall, call);
+    lv_label_set_text(hdrLoc, loc);
+    const lv_coord_t budget = hdrLeftBudget();
+    const lv_coord_t cw = hdrTextW(call, &font_tr_28);
+    const lv_coord_t lw = loc[0] ? hdrTextW(loc, &font_tr_20) : 0;
+    if (cw + (lw ? 10 + lw : 0) <= budget) {
+        lv_obj_set_width(hdrCall, LV_SIZE_CONTENT);
+        if (lw) lv_obj_clear_flag(hdrLoc, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(hdrLoc, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(hdrLoc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_width(hdrCall, cw <= budget ? LV_SIZE_CONTENT : budget);
+    }
+    hdrAlignLoc();
+}
+
+static void buildHeader(lv_obj_t *scr) {
+    lv_obj_t *h = lv_obj_create(scr);
+    lv_obj_set_pos(h, 0, 0);
+    lv_obj_set_size(h, 800, 56);
+    lv_obj_set_style_radius(h, 0, 0);
+    lv_obj_set_style_border_width(h, 0, 0);
+    lv_obj_set_style_bg_color(h, lv_color_hex(0x10161D), 0);
+    lv_obj_set_style_pad_hor(h, 12, 0);
+    lv_obj_clear_flag(h, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_hdrClockHalf = (hdrTextW("00:00 UTC", &font_tr_28) + 1) / 2 + 4;
+
+    hdrCall = mkLabel(h, &font_tr_28, COL_ACCENT, "");
+    lv_label_set_long_mode(hdrCall, LV_LABEL_LONG_DOT);   // yalnız genişlik sınırlanınca etkili
+    lv_obj_align(hdrCall, LV_ALIGN_LEFT_MID, 0, 0);
+    // Lokatör çağrının ~3/4'ü (28 -> 20 px, mevcut fontlardan en yakını),
+    // aynı taban çizgisinde: hdrAlignLoc()
+    hdrLoc = mkLabel(h, &font_tr_20, COL_ACCENT, "");
+
+    hdrUtc = mkLabel(h, &font_tr_28, COL_TEXT, "--:-- UTC");
+    lv_obj_align(hdrUtc, LV_ALIGN_CENTER, 40, 0);
+
+    hdrStatus = mkLabel(h, &font_tr_20, COL_DIM, "");
+    lv_label_set_recolor(hdrStatus, true);
+    // Saatin sağındaki alanla sınırlı, sağa hizalı; taşarsa soldan kırpılır
+    // (en önemli DXC durumu sağda görünür kalır).
+    lv_label_set_long_mode(hdrStatus, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(hdrStatus, hdrRightBudget());
+    lv_obj_set_style_text_align(hdrStatus, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(hdrStatus, LV_ALIGN_RIGHT_MID, 0, 0);
+}
+
+// ---------------------------------------------------------------------
+//  SAAT sekmesi
+// ---------------------------------------------------------------------
+static lv_obj_t *mkClockBlock(lv_obj_t *tab, lv_coord_t x, const char *title, lv_obj_t **timeLbl, lv_obj_t **dateLbl) {
+    lv_obj_t *p = mkPanel(tab, x, 0, 375, 168);
+    lv_obj_t *t = mkLabel(p, &font_tr_28, COL_DIM, title);
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 0);
+
+    *timeLbl = mkLabel(p, &font_trb_48, COL_TEXT, "--:--:--");   // kalın (Montserrat Bold)
+    lv_obj_set_width(*timeLbl, 340);
+    lv_obj_set_style_text_align(*timeLbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(*timeLbl, LV_ALIGN_CENTER, 0, 0);
+
+    *dateLbl = mkLabel(p, &font_tr_24, COL_DIM, "");
+    lv_obj_align(*dateLbl, LV_ALIGN_BOTTOM_MID, 0, 0);
+    return p;
+}
+
+// ---- Hava durumu paneli (eski bant planı şeridinin yeri) ----
+// Open-Meteo verisi net.cpp'de çekilir (g_wx); burada yalnız g_wxVersion
+// değişince ya da dakikada bir (yaş/eskime bilgisi için) metinler yazılır.
+// Yerleşim (panel içi 744 x 108 px, tümü sabit konum: kırpılma yok):
+//   sol  : büyük sıcaklık, durum (renkli), hissedilen
+//   orta : en düşük/en yüksek, yağış olasılığı, rüzgar, nem + basınç
+//   sağ  : sonraki 4 x 3 saat (saat, sıcaklık, yağış %, renk çubuğu)
+//   alt  : son güncelleme / hata + "Open-Meteo" atfı (CC BY 4.0)
+#define WX_PANEL_Y   224
+#define WX_PANEL_H   124
+static lv_obj_t *wxTemp, *wxCond, *wxFeels, *wxRow[4], *wxFoot;
+static lv_obj_t *wxHh[WX_HOURS], *wxHt[WX_HOURS], *wxHp[WX_HOURS];
+
+// ---- Hava durumu ikonları (README "Sonraki adımlar" 12) ----
+// WMO kodu + is_day -> ikon eşlemesi ve ikonun parçaları lib/wxparse'ta
+// (wxIconFor / wxIconParts, testli). Burada parçalar küçük bir LVGL canvas'a
+// basit şekillerle (daire, yuvarlak dikdörtgen, çizgi) kenar yumuşatmalı
+// çizilir: harici görüntü/font dosyası ve lisansı gerekmez, flash maliyeti
+// yalnız bu kod. Canvas tamponu PSRAM'de (44x44 + 4 x 24x24 = ~8.5 KB);
+// yalnız ikon değişince yeniden çizilir. Arka plan panel rengiyle doldurulur.
+#define WXI_BIG   44
+#define WXI_SMALL 24
+struct WxIconSlot { lv_obj_t *cv; int size; int shown; };
+static WxIconSlot s_icoNow = {nullptr, WXI_BIG, -1};
+static WxIconSlot s_icoH[WX_HOURS];
+
+static int icoPx(float u, int S) { return (int)lroundf(u * S); }
+
+static void icoCircle(lv_obj_t *cv, int S, float cx, float cy, float r, lv_color_t c) {
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = c;
+    d.radius = LV_RADIUS_CIRCLE;
+    float R = r * S;
+    if (R < 1.0f) R = 1.0f;
+    int x0 = (int)lroundf(cx * S - R), y0 = (int)lroundf(cy * S - R), w = (int)lroundf(2 * R);
+    lv_canvas_draw_rect(cv, x0, y0, w, w, &d);
+}
+
+static void icoRRect(lv_obj_t *cv, int S, float x0, float y0, float x1, float y1, lv_color_t c) {
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = c;
+    d.radius = LV_RADIUS_CIRCLE;
+    lv_canvas_draw_rect(cv, icoPx(x0, S), icoPx(y0, S), icoPx(x1 - x0, S), icoPx(y1 - y0, S), &d);
+}
+
+static void icoLine(lv_obj_t *cv, int S, const float *xy, int n, float w, lv_color_t c) {
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.color = c;
+    d.width = (lv_coord_t)(w * S < 1.5f ? 2 : lroundf(w * S));
+    d.round_start = d.round_end = 1;
+    lv_point_t p[4];
+    for (int i = 0; i < n && i < 4; i++) { p[i].x = icoPx(xy[2 * i], S); p[i].y = icoPx(xy[2 * i + 1], S); }
+    lv_canvas_draw_line(cv, p, n, &d);
+}
+
+// Bulut: birim genişlikte 3 daire + yuvarlak taban (yükseklik ~0.62 w).
+// halo > 0 ise önce aynı şekil arka plan renginde biraz büyük çizilir: arkadaki
+// güneş/ay/bulutla arasında ince bir boşluk kalır.
+static void icoCloud(lv_obj_t *cv, int S, float ox, float oy, float w, lv_color_t c, float halo) {
+    const float A[4][3] = {{0.30f, 0.36f, 0.20f}, {0.58f, 0.28f, 0.26f}, {0.80f, 0.42f, 0.17f}, {0, 0, 0}};
+    for (int pass = (halo > 0 ? 0 : 1); pass < 2; pass++) {
+        lv_color_t col = pass == 0 ? COL_PANEL : c;
+        float h = pass == 0 ? halo : 0;
+        for (int i = 0; i < 3; i++)
+            icoCircle(cv, S, ox + A[i][0] * w, oy + A[i][1] * w, A[i][2] * w + h, col);
+        icoRRect(cv, S, ox + 0.06f * w - h, oy + 0.36f * w - h, ox + 0.96f * w + h, oy + 0.62f * w + h, col);
+    }
+}
+
+static void icoSun(lv_obj_t *cv, int S, float cx, float cy, float r) {
+    const lv_color_t y = lv_color_hex(0xF2C94C);
+    for (int i = 0; i < 8; i++) {                      // 8 ışın
+        float a = i * 3.14159265f / 4;
+        float ca = cosf(a), sa = sinf(a);
+        float xy[4] = {cx + ca * r * 1.40f, cy + sa * r * 1.40f, cx + ca * r * 1.85f, cy + sa * r * 1.85f};
+        icoLine(cv, S, xy, 2, r * 0.28f, y);
+    }
+    icoCircle(cv, S, cx, cy, r, y);
+}
+
+static void icoMoon(lv_obj_t *cv, int S, float cx, float cy, float r) {
+    icoCircle(cv, S, cx, cy, r, lv_color_hex(0xE8E2C8));
+    icoCircle(cv, S, cx + 0.45f * r, cy - 0.30f * r, 0.82f * r, COL_PANEL);   // hilal
+}
+
+// Bulutun altına yağış (py0: başlangıç y, cx: bulut ortası)
+static void icoPrecip(lv_obj_t *cv, int S, uint8_t kind, float cx, float py0) {
+    const lv_color_t rain = lv_color_hex(0x4FA3F7), driz = lv_color_hex(0x81D4FA), snow = lv_color_hex(0xF0F4F8);
+    const float xs[3] = {cx - 0.18f, cx, cx + 0.18f};
+    for (int i = 0; i < 3; i++) {
+        float x = xs[i], y = py0 + (i == 1 ? 0.06f : 0.0f);
+        bool line = kind == WXP_RAIN || kind == WXP_DRIZZLE || (kind == WXP_SLEET && i != 1);
+        if (line) {
+            float len = kind == WXP_DRIZZLE ? 0.10f : 0.20f;
+            float xy[4] = {x + 0.03f, y, x - 0.03f, y + len};
+            icoLine(cv, S, xy, 2, kind == WXP_DRIZZLE ? 0.055f : 0.065f, kind == WXP_DRIZZLE ? driz : rain);
+        } else if (kind == WXP_HAIL) {
+            if (i == 1) continue;                      // ortada şimşek
+            icoCircle(cv, S, x, y + 0.10f, 0.055f, snow);
+        } else {                                       // kar (ve karla karışık ortası)
+            icoCircle(cv, S, x, y + 0.08f, 0.050f, snow);
+        }
+    }
+}
+
+static void wxIconDraw(WxIconSlot &sl, WxIcon ic) {
+    if (!sl.cv || sl.shown == (int)ic) return;
+    sl.shown = ic;
+    lv_obj_t *cv = sl.cv;
+    const int S = sl.size;
+    lv_canvas_fill_bg(cv, COL_PANEL, LV_OPA_COVER);
+    WxIconParts p = wxIconParts(ic);
+    if (p.unknown) {
+        lv_draw_label_dsc_t d;
+        lv_draw_label_dsc_init(&d);
+        d.color = COL_DIM;
+        d.font = S >= 40 ? &font_tr_28 : &font_tr_20;
+        d.align = LV_TEXT_ALIGN_CENTER;
+        lv_canvas_draw_text(cv, 0, (S - lv_font_get_line_height(d.font)) / 2, S, &d, "?");
+        return;
+    }
+    const lv_color_t cloudCol = lv_color_hex(0xC5CED8), cloudDark = lv_color_hex(0x7D8894);
+    const bool below = p.precip != WXP_NONE || p.bolt;   // altında yağış/şimşek var
+    float cOx = 0.08f, cOy = 0.10f, cW = 0.84f;           // tek bulut, altında yağış yeri
+    // Gövde (güneş / ay)
+    if (p.body != WXB_NONE) {
+        float bx = 0.5f, by = 0.5f, br = 0.25f;
+        if (p.cloud == WXCL_SMALL)      { bx = 0.42f; by = 0.40f; br = 0.24f; }
+        else if (p.cloud == WXCL_HALF)  { bx = 0.36f; by = 0.34f; br = 0.20f; }
+        else if (p.cloud != WXCL_NONE)  { bx = 0.30f; by = 0.26f; br = 0.15f; cOx = 0.18f; cOy = 0.20f; cW = 0.78f; }
+        if (p.body == WXB_SUN) icoSun(cv, S, bx, by, br);
+        else icoMoon(cv, S, bx, by, p.cloud == WXCL_NONE ? 0.34f : br * 1.2f);
+    }
+    switch (p.cloud) {
+        case WXCL_SMALL:  icoCloud(cv, S, 0.40f, 0.52f, 0.56f, cloudCol, 0.05f); break;
+        case WXCL_HALF:   icoCloud(cv, S, 0.18f, 0.38f, 0.78f, cloudCol, 0.05f); break;
+        case WXCL_DOUBLE:
+            icoCloud(cv, S, 0.02f, 0.14f, 0.70f, cloudDark, 0.0f);
+            icoCloud(cv, S, 0.24f, 0.32f, 0.74f, cloudCol, 0.05f);
+            break;
+        case WXCL_FULL:
+            if (p.fog) icoCloud(cv, S, 0.14f, 0.04f, 0.72f, cloudCol, 0.0f);
+            else if (!below) icoCloud(cv, S, 0.08f, 0.20f, 0.84f, cloudCol, 0.05f);
+            else icoCloud(cv, S, cOx, cOy, cW, cloudCol, p.body != WXB_NONE ? 0.05f : 0.0f);
+            break;
+        default: break;
+    }
+    if (p.fog) {
+        const lv_color_t f = lv_color_hex(0xB0A999);
+        const float L[3][3] = {{0.14f, 0.86f, 0.62f}, {0.22f, 0.94f, 0.76f}, {0.10f, 0.78f, 0.90f}};
+        for (int i = 0; i < 3; i++) {
+            float xy[4] = {L[i][0], L[i][2], L[i][1], L[i][2]};
+            icoLine(cv, S, xy, 2, 0.07f, f);
+        }
+    }
+    float cx = cOx + cW * 0.52f, py0 = cOy + cW * 0.62f + 0.04f;   // bulut alt kenarı
+    if (p.precip != WXP_NONE) icoPrecip(cv, S, p.precip, cx, py0);
+    if (p.bolt) {
+        float xy[8] = {cx + 0.06f, py0 - 0.08f, cx - 0.06f, py0 + 0.10f, cx + 0.05f, py0 + 0.10f, cx - 0.05f, py0 + 0.28f};
+        icoLine(cv, S, xy, 4, 0.07f, lv_color_hex(0xFFD54F));
+    }
+}
+
+static void wxIconCreate(WxIconSlot &sl, lv_obj_t *parent, int size, lv_coord_t x, lv_coord_t y) {
+    sl.size = size;
+    sl.shown = -1;
+    sl.cv = nullptr;
+    void *buf = heap_caps_malloc(LV_CANVAS_BUF_SIZE_TRUE_COLOR(size, size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) buf = malloc(LV_CANVAS_BUF_SIZE_TRUE_COLOR(size, size));
+    if (!buf) return;                                 // ikon yok, panel yine çalışır
+    sl.cv = lv_canvas_create(parent);
+    lv_canvas_set_buffer(sl.cv, buf, size, size, LV_IMG_CF_TRUE_COLOR);
+    lv_obj_set_pos(sl.cv, x, y);
+    lv_obj_add_flag(sl.cv, LV_OBJ_FLAG_HIDDEN);       // veri gelince görünür
+}
+
+static void wxIconShow(WxIconSlot &sl, bool on, int code = -1, bool day = true) {
+    if (!sl.cv) return;
+    if (!on) { lv_obj_add_flag(sl.cv, LV_OBJ_FLAG_HIDDEN); return; }
+    wxIconDraw(sl, wxIconFor(code, day));
+    lv_obj_clear_flag(sl.cv, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void buildWeather(lv_obj_t *tab) {
+    lv_obj_t *p = mkPanel(tab, 0, WX_PANEL_Y, 760, WX_PANEL_H);   // iç alan 744 x 108
+
+    // Şimdiki durum ikonu (44 px) solda, sıcaklık sağında (y -2..42; durum
+    // satırı y 42'de başlar, çakışmaz)
+    wxIconCreate(s_icoNow, p, WXI_BIG, 0, -2);
+    // font_tr_48 satırı 48 px, rakamlar üstten ~7..41 px: etiket 2 px yukarıda
+    // "-12°" ~95 px: x 52..147 < ayraç 218
+    wxTemp = mkLabel(p, &font_tr_48, COL_TEXT, "--");
+    lv_obj_set_pos(wxTemp, 52, -2);
+    wxCond = mkLabel(p, &font_tr_20, COL_DIM, "Bekleniyor...");
+    lv_label_set_long_mode(wxCond, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(wxCond, 212);
+    lv_obj_set_pos(wxCond, 0, 42);
+    wxFeels = mkLabel(p, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(wxFeels, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(wxFeels, 212);
+    lv_obj_set_pos(wxFeels, 0, 68);
+
+    for (int i = 0; i < 2; i++) {               // ince ayraçlar
+        lv_obj_t *d = lv_obj_create(p);
+        lv_obj_remove_style_all(d);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(d, COL_UNKNOWN, 0);
+        lv_obj_set_size(d, 1, 84);
+        lv_obj_set_pos(d, i == 0 ? 218 : 478, 0);
+    }
+
+    for (int i = 0; i < 4; i++) {
+        wxRow[i] = mkLabel(p, &font_tr_16, COL_TEXT, "");
+        lv_label_set_long_mode(wxRow[i], LV_LABEL_LONG_DOT);
+        lv_obj_set_width(wxRow[i], 248);
+        lv_obj_set_pos(wxRow[i], 228, i * 22);
+    }
+
+    const lv_coord_t cx = 486, cw = 64;          // 4 x 64 = 256 (486..742)
+    for (int i = 0; i < WX_HOURS; i++) {
+        wxHh[i] = mkLabel(p, &font_tr_16, COL_DIM, "--:--");
+        lv_obj_set_width(wxHh[i], cw);
+        lv_obj_set_style_text_align(wxHh[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(wxHh[i], cx + i * cw, 0);
+        wxHt[i] = mkLabel(p, &font_tr_20, COL_TEXT, "");
+        lv_obj_set_width(wxHt[i], cw);
+        lv_obj_set_style_text_align(wxHt[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(wxHt[i], cx + i * cw, 20);
+        wxHp[i] = mkLabel(p, &font_tr_16, COL_DIM, "");
+        lv_obj_set_width(wxHp[i], cw);
+        lv_obj_set_style_text_align(wxHp[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(wxHp[i], cx + i * cw, 46);
+        // Küçük ikon (24 px), eski renk çubuğunun yerinde: y 65..89 (alt satır 90'da)
+        wxIconCreate(s_icoH[i], p, WXI_SMALL, cx + i * cw + (cw - WXI_SMALL) / 2, 65);
+    }
+
+    wxFoot = mkLabel(p, &font_tr_16, COL_DIM, "Hava durumu: Wi-Fi bekleniyor · Open-Meteo");
+    lv_label_set_recolor(wxFoot, true);
+    lv_label_set_long_mode(wxFoot, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(wxFoot, 744);
+    lv_obj_set_pos(wxFoot, 0, 90);
+}
+
+static void fmtLocalHM(time_t t, char *out, size_t n) {
+    struct tm l;
+    localtime_r(&t, &l);
+    snprintf(out, n, "%02d:%02d", l.tm_hour, l.tm_min);
+}
+
+static void updateWeather() {
+    xSemaphoreTake(g_dataMutex, portMAX_DELAY);
+    WxState w = g_wx;
+    xSemaphoreGive(g_dataMutex);
+    char buf[128];
+
+    if (w.haveData) {
+        const WxData &d = w.d;
+        lv_color_t cc = lv_color_hex(wxClassColor(wxCodeClass(d.code)));
+        snprintf(buf, sizeof(buf), "%d°", wxRoundTemp(d.temp));
+        lv_label_set_text(wxTemp, buf);
+        lv_label_set_text(wxCond, wxCodeText(d.code));
+        lv_obj_set_style_text_color(wxCond, cc, 0);
+        wxIconShow(s_icoNow, true, d.code, d.isDay);
+        snprintf(buf, sizeof(buf), "Hissedilen %d°", wxRoundTemp(d.feels));
+        lv_label_set_text(wxFeels, buf);
+
+        if (d.dailyValid) snprintf(buf, sizeof(buf), "En düşük %d°  ·  En yüksek %d°", wxRoundTemp(d.tMin), wxRoundTemp(d.tMax));
+        else snprintf(buf, sizeof(buf), "En düşük / en yüksek: -");
+        lv_label_set_text(wxRow[0], buf);
+        if (d.popMax >= 0) snprintf(buf, sizeof(buf), "Yağış olasılığı (bugün) %%%d", d.popMax);
+        else snprintf(buf, sizeof(buf), "Yağış olasılığı: -");
+        lv_label_set_text(wxRow[1], buf);
+        if (d.windKmh >= 0) snprintf(buf, sizeof(buf), "Rüzgar %ld km/s %s", lround(d.windKmh), wxCompass8(d.windDir));
+        else snprintf(buf, sizeof(buf), "Rüzgar: -");
+        lv_label_set_text(wxRow[2], buf);
+        char hum[12] = "-", pr[16] = "-";
+        if (d.humidity >= 0) snprintf(hum, sizeof(hum), "%%%d", d.humidity);
+        if (d.pressure > 0) snprintf(pr, sizeof(pr), "%ld hPa", lround(d.pressure));
+        snprintf(buf, sizeof(buf), "Nem %s  ·  %s", hum, pr);
+        lv_label_set_text(wxRow[3], buf);
+
+        for (int i = 0; i < WX_HOURS; i++) {
+            if (i >= d.nHours) {
+                lv_label_set_text(wxHh[i], "");
+                lv_label_set_text(wxHt[i], "");
+                lv_label_set_text(wxHp[i], "");
+                wxIconShow(s_icoH[i], false);
+                continue;
+            }
+            const WxHour &h = d.hours[i];
+            lv_label_set_text(wxHh[i], h.hhmm);
+            snprintf(buf, sizeof(buf), "%d°", wxRoundTemp(h.temp));
+            lv_label_set_text(wxHt[i], buf);
+            if (h.pop >= 0) snprintf(buf, sizeof(buf), "%%%d", h.pop);
+            else snprintf(buf, sizeof(buf), "-");
+            lv_label_set_text(wxHp[i], buf);
+            lv_obj_set_style_text_color(wxHp[i], h.pop >= 50 ? lv_color_hex(0x4FA3F7) : COL_DIM, 0);
+            wxIconShow(s_icoH[i], true, h.code, h.isDay);
+        }
+    }
+
+    // Alt satır: son güncelleme ya da hata; her durumda Open-Meteo atfı
+    char err[48];
+    strlcpy(err, w.lastError, sizeof(err));
+    for (char *c = err; *c; ++c) if (*c == '#') *c = ' ';    // recolor işaretini bozmasın
+    char at[8] = "--:--";
+    if (w.fetchedAt > 0) fmtLocalHM(w.fetchedAt, at, sizeof(at));
+    time_t now = time(nullptr);
+    bool stale = w.haveData && g_timeSynced && now - w.fetchedAt > 3600;
+    if (!w.lastError[0]) {
+        snprintf(buf, sizeof(buf), "Son güncelleme %s%s  ·  Kaynak: Open-Meteo (CC BY 4.0)", at, stale ? " (eski)" : "");
+    } else if (w.haveData) {
+        snprintf(buf, sizeof(buf), "#C62828 Güncellenemedi: %s#  ·  son veri %s  ·  Open-Meteo", err, at);
+    } else if (w.lastTry == 0) {
+        snprintf(buf, sizeof(buf), "Hava durumu %s  ·  Open-Meteo",
+                 g_wifiState == WS_CONNECTED ? "alınıyor..." : "için Wi-Fi bekleniyor");
+    } else {
+        snprintf(buf, sizeof(buf), "#C62828 Hava durumu alınamadı: %s#  ·  Open-Meteo", err);
+    }
+    lv_label_set_text(wxFoot, buf);
+}
+
+// ---- Tek saat görünümü (dokununca) ----
+// İki saatli görünümde bir bloğa dokununca yalnız o saat 760 x 168'lik panelde
+// büyük (font_trb_140, kalın) gösterilir; tekrar dokununca iki saate dönülür.
+// Seçim NVS'te (Settings.clockView). Panel iç alanı 744 x 152:
+//   başlık  font_tr_20, y -4..20     (üst dolguya 4 px taşar)
+//   saat    font_trb_140, satır 103 px, rakam mürekkebi ~0..103 -> y 24..127
+//   tarih   font_tr_20, y 132..156   (alt dolguya 4 px taşar)
+// "00:00:00" genişliği ~644 px (rakam ~95, ':' ~37 px) < 744.
+static lv_obj_t *clkPanUtc, *clkPanLoc, *clkPanBig, *clkBigTitle, *clkBigTime, *clkBigDate;
+static uint8_t   s_clkView = CLK_BOTH;
+static void updateClock(time_t now);
+static void updateHdrClock(time_t now);
+
+static void clkShowView(uint8_t v) {
+    s_clkView = clkViewSanitize(v);
+    if (s_clkView == CLK_BOTH) {
+        lv_obj_add_flag(clkPanBig, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(clkPanUtc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(clkPanLoc, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        bool utc = s_clkView == CLK_UTC;
+        lv_label_set_text(clkBigTitle, utc ? "UTC" : LOCAL_TZ_LABEL);
+        lv_obj_set_style_text_color(clkBigTime, utc ? COL_ACCENT : COL_TEXT, 0);
+        lv_obj_add_flag(clkPanUtc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(clkPanLoc, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(clkPanBig, LV_OBJ_FLAG_HIDDEN);
+    }
+    updateHdrClock(time(nullptr));               // üst çubuk saati görünüme göre
+}
+
+static void onClockTap(lv_event_t *e) {
+    uint8_t tapped = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    uint8_t nv = clkViewOnTap(s_clkView, tapped);
+    clkShowView(nv);
+    updateClock(time(nullptr));                  // yeni panel hemen dolsun
+    Settings s = settingsGet();
+    if (s.clockView != nv) {
+        s.clockView = nv;
+        settingsApply(s);                        // NVS: yeniden başlatmada korunur
+    }
+}
+
+static void buildClockTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+    // Alt dolguyu daralt: hava paneli (y 224..348) sekme içine tam sığsın
+    lv_obj_set_style_pad_bottom(tab, 6, 0);
+    clkPanUtc = mkClockBlock(tab, 0,   "UTC",          &clkUtcTime, &clkUtcDate);
+    clkPanLoc = mkClockBlock(tab, 385, LOCAL_TZ_LABEL, &clkLocTime, &clkLocDate);
+    lv_obj_set_style_text_color(clkUtcTime, COL_ACCENT, 0);   // UTC vurgulu renkte
+    // Tek saat paneli (başta gizli)
+    clkPanBig = mkPanel(tab, 0, 0, 760, 168);
+    clkBigTitle = mkLabel(clkPanBig, &font_tr_20, COL_DIM, "UTC");
+    lv_obj_align(clkBigTitle, LV_ALIGN_TOP_MID, 0, -4);
+    clkBigTime = mkLabel(clkPanBig, &font_trb_140, COL_TEXT, "--:--:--");
+    lv_obj_set_width(clkBigTime, 744);
+    lv_obj_set_style_text_align(clkBigTime, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(clkBigTime, 0, 20 + (112 - lv_font_get_line_height(&font_trb_140)) / 2);
+    clkBigDate = mkLabel(clkPanBig, &font_tr_20, COL_DIM, "");
+    lv_obj_align(clkBigDate, LV_ALIGN_BOTTOM_MID, 0, 4);
+    lv_obj_add_flag(clkPanBig, LV_OBJ_FLAG_HIDDEN);
+    // Dokunma: paneller tıklanabilir (etiketler değil -> olay panele gelir)
+    lv_obj_add_flag(clkPanUtc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(clkPanLoc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(clkPanBig, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(clkPanUtc, onClockTap, LV_EVENT_CLICKED, (void *)(uintptr_t)CLK_UTC);
+    lv_obj_add_event_cb(clkPanLoc, onClockTap, LV_EVENT_CLICKED, (void *)(uintptr_t)CLK_LOCAL);
+    lv_obj_add_event_cb(clkPanBig, onClockTap, LV_EVENT_CLICKED, (void *)(uintptr_t)CLK_BOTH);
+    clkInfo = mkLabel(tab, &font_tr_16, COL_DIM, "NTP bekleniyor...");
+    lv_obj_align(clkInfo, LV_ALIGN_TOP_MID, 0, 172);
+    // Gün doğumu/batımı + gray line (KN41GX ya da ayardaki lokatör)
+    clkSun = mkLabel(tab, &font_tr_20, COL_TEXT, "");
+    lv_label_set_recolor(clkSun, true);
+    lv_label_set_long_mode(clkSun, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(clkSun, 760);
+    lv_obj_set_style_text_align(clkSun, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(clkSun, 0, 194);
+    buildWeather(tab);
+}
+
+static void updateSun(time_t now) {
+    Settings s = settingsGet();
+    SunInfo si = sunInfoNow(s, now, g_timeSynced);
+    if (!si.valid) {
+        lv_label_set_text(clkSun, "Gün doğumu/batımı: saat senkron bekleniyor");
+        return;
+    }
+    char buf[200];
+    if (si.official.status != SUN_OK) {
+        snprintf(buf, sizeof(buf), "%s", si.official.status == SUN_ALWAYS_UP ? "Güneş bugün batmıyor" : "Güneş bugün doğmuyor");
+    } else {
+        char rl[8], ru[8], sl[8], su[8];
+        fmtHHMM(si.official.riseMin, LOCAL_OFFSET_MIN, rl, sizeof(rl));
+        fmtHHMM(si.official.riseMin, 0, ru, sizeof(ru));
+        fmtHHMM(si.official.setMin, LOCAL_OFFSET_MIN, sl, sizeof(sl));
+        fmtHHMM(si.official.setMin, 0, su, sizeof(su));
+        const char *gl = si.gl == GL_DAY ? "#2E9E44 GÜNDÜZ#" : si.gl == GL_GRAY ? "#C99A06 GRAY LINE#" : "#4FC3F7 GECE#";
+        // Sondaki açı güneşin ufka göre yüksekliğidir (sıcaklık değil): "GECE · Güneş -70°"
+        // Genişlik: en kötü durum 760 px'e sığar (test_font_klavye: test_gunes_satiri_genisligi)
+        snprintf(buf, sizeof(buf), "Doğuş %s TA (%sZ) · Batış %s TA (%sZ) · %s · Güneş %+.0f°",
+                 rl, ru, sl, su, gl, si.elev);
+    }
+    lv_label_set_text(clkSun, buf);
+}
+
+// Üst çubuk saati (lib/dispset hdrClockMode): SAAT sekmesinde iki saatli
+// görünümde gizli; tek saat görünümünde ekranda olmayan diğer saat (kısa
+// etiketli); diğer sekmelerde UTC. Her saniye, sekme değişince (elle ya da
+// otomatik gezinme) ve görünüm değişince çağrılır.
+static void updateHdrClock(time_t now) {
+    if (!hdrUtc || !s_tabview) return;
+    bool onClock = lv_tabview_get_tab_act(s_tabview) == TAB_SAAT;
+    uint8_t m = hdrClockMode(onClock, s_clkView);
+    if (m == HDR_CLK_HIDDEN) {
+        lv_obj_add_flag(hdrUtc, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_clear_flag(hdrUtc, LV_OBJ_FLAG_HIDDEN);
+    char buf[24];
+    const bool loc = m == HDR_CLK_LOCAL;
+    if (!g_timeSynced) {
+        snprintf(buf, sizeof(buf), "--:-- %s", loc ? LOCAL_TZ_SHORT : "UTC");
+    } else {
+        struct tm t;
+        if (loc) localtime_r(&now, &t); else gmtime_r(&now, &t);
+        snprintf(buf, sizeof(buf), "%02d:%02d %s", t.tm_hour, t.tm_min, loc ? LOCAL_TZ_SHORT : "UTC");
+    }
+    if (strcmp(lv_label_get_text(hdrUtc), buf) != 0) lv_label_set_text(hdrUtc, buf);
+}
+
+static void updateClock(time_t now) {
+    static const char *days[] = {"Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"};
+    static time_t lastSun = 0;
+    char buf[64];
+    if (!g_timeSynced) {
+        lv_label_set_text(clkUtcTime, "--:--:--");
+        lv_label_set_text(clkLocTime, "--:--:--");
+        lv_label_set_text(clkBigTime, "--:--:--");
+        lv_label_set_text(clkBigDate, "");
+        updateHdrClock(now);
+        lv_label_set_text(clkInfo, g_wifiState == WS_CONNECTED ? "NTP bekleniyor..."
+                                 : g_wifiState == WS_PORTAL    ? "Wi-Fi kurulumu bekleniyor (portal açık)"
+                                                               : "Wi-Fi bağlantısı bekleniyor, saat NTP'den gelecek");
+        lv_label_set_text(clkSun, "");
+        return;
+    }
+    struct tm u, l;
+    gmtime_r(&now, &u);
+    localtime_r(&now, &l);   // TZ: configTzTime(LOCAL_TZ)
+
+    strftime(buf, sizeof(buf), "%H:%M:%S", &u);
+    lv_label_set_text(clkUtcTime, buf);
+    snprintf(buf, sizeof(buf), "%s %02d.%02d.%04d", days[u.tm_wday], u.tm_mday, u.tm_mon + 1, u.tm_year + 1900);
+    lv_label_set_text(clkUtcDate, buf);
+
+    strftime(buf, sizeof(buf), "%H:%M:%S", &l);
+    lv_label_set_text(clkLocTime, buf);
+    snprintf(buf, sizeof(buf), "%s %02d.%02d.%04d", days[l.tm_wday], l.tm_mday, l.tm_mon + 1, l.tm_year + 1900);
+    lv_label_set_text(clkLocDate, buf);
+
+    if (s_clkView != CLK_BOTH) {                 // tek saat paneli
+        bool utc = s_clkView == CLK_UTC;
+        lv_label_set_text(clkBigTime, lv_label_get_text(utc ? clkUtcTime : clkLocTime));
+        lv_label_set_text(clkBigDate, lv_label_get_text(utc ? clkUtcDate : clkLocDate));
+    }
+
+    updateHdrClock(now);
+
+    snprintf(buf, sizeof(buf), "Yılın %d. günü  ·  NTP senkron", u.tm_yday + 1);
+    lv_label_set_text(clkInfo, buf);
+
+    // Güneş: dakikada bir yeterli (ya da ilk kez)
+    if (now - lastSun >= 60 || now < lastSun) {
+        lastSun = now;
+        updateSun(now);
+    }
+}
+
+// ---------------------------------------------------------------------
+//  YAYILIM sekmesi
+// ---------------------------------------------------------------------
+// Yerleşim (içerik 776 x ~346):
+//   gray line haritası 640x240 (0,0)  |  5 kutucuk x648 w128 h44
+//   bant tablosu (0,248) w448 h94     |  bilgi paneli (456,248) w320 h94
+// Harita tamponu PSRAM'de (640x240x2 = 300 KB); çizim lib/graymap ile parça
+// parça (uiTick başına GM_ROWS_PER_TICK satır), yalnız sekme görünür ve
+// ekran açıkken, gmMin dakikada bir.
+#define GM_ROWS_PER_TICK 24
+static lv_obj_t *gmCanvas, *gmMe, *gmSunDot, *gmInfo;
+static uint16_t *s_gmBuf = nullptr;
+static GmCtx    *s_gmCtx = nullptr;
+static int       s_gmRow = -1;           // sıradaki çizilecek satır; -1 = çizim yok
+static uint32_t  s_gmLastMs = 0;
+static bool      s_gmEver = false;
+static uint8_t   s_gmMin = GM_DEFAULT_MIN;
+static time_t    s_gmPending = 0, s_gmDrawnAt = 0;
+
+static lv_obj_t *mkDot(lv_obj_t *parent, int d, lv_color_t fill, lv_color_t border) {
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, d, d);
+    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(o, fill, 0);
+    lv_obj_set_style_border_width(o, 2, 0);
+    lv_obj_set_style_border_color(o, border, 0);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    return o;
+}
+
+static void gmPlaceDot(lv_obj_t *o, double lat, double lon) {
+    int y = gmLatToY(lat), x = gmLonToX(lon);
+    if (y < 0 || x < 0) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_coord_t d = lv_obj_get_width(o);
+    lv_obj_set_pos(o, x - d / 2, y - d / 2);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void gmShowInfo() {
+    char b[96];
+    if (!s_gmBuf) snprintf(b, sizeof(b), "Harita: PSRAM ayrılamadı");
+    else if (!s_gmEver) snprintf(b, sizeof(b), g_timeSynced ? "Harita çiziliyor..." : "Harita: saat bekleniyor");
+    else {
+        struct tm u;
+        gmtime_r(&s_gmDrawnAt, &u);
+        snprintf(b, sizeof(b), "Harita %02d:%02d UTC · her %u dk", u.tm_hour, u.tm_min, (unsigned)s_gmMin);
+    }
+    if (strcmp(lv_label_get_text(gmInfo), b) != 0) lv_label_set_text(gmInfo, b);
+}
+
+static void buildSolarTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+
+    // --- Gray line haritası ---
+    s_gmBuf = (uint16_t *)heap_caps_malloc((size_t)GM_W * GM_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_gmCtx = (GmCtx *)heap_caps_malloc(sizeof(GmCtx), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_gmBuf && s_gmCtx) {
+        const uint16_t bg = COL_PANEL.full;
+        for (size_t i = 0; i < (size_t)GM_W * GM_H; i++) s_gmBuf[i] = bg;
+        gmCanvas = lv_canvas_create(tab);
+        lv_canvas_set_buffer(gmCanvas, s_gmBuf, GM_W, GM_H, LV_IMG_CF_TRUE_COLOR);
+        lv_obj_set_pos(gmCanvas, 0, 0);
+    } else {
+        heap_caps_free(s_gmBuf); s_gmBuf = nullptr;
+        heap_caps_free(s_gmCtx); s_gmCtx = nullptr;
+        gmCanvas = mkPanel(tab, 0, 0, GM_W, GM_H);
+        Serial.println("[UI] HATA: harita icin PSRAM ayrilamadi");
+    }
+    gmSunDot = mkDot(tab, 12, lv_color_hex(0xFFD54F), lv_color_hex(0x5D4037));   // güneşin tepede olduğu nokta
+    gmMe     = mkDot(tab, 10, lv_color_hex(0xFF1744), lv_color_white());          // istasyon
+
+    // --- Sağ sütun: 5 kutucuk ---
+    static const char *names[5] = {"SFI", "SN", "A", "K", "X-RAY"};
+    for (int i = 0; i < 5; i++) {
+        lv_obj_t *p = mkPanel(tab, 648, i * 49, 128, 44);
+        lv_obj_set_style_pad_hor(p, 8, 0);
+        lv_obj_set_style_pad_ver(p, 0, 0);
+        lv_obj_t *n = mkLabel(p, &font_tr_16, COL_DIM, names[i]);
+        lv_obj_align(n, LV_ALIGN_LEFT_MID, 0, 0);
+        solVal[i] = mkLabel(p, &font_tr_28, COL_TEXT, "--");
+        lv_obj_align(solVal[i], LV_ALIGN_RIGHT_MID, 0, 0);
+    }
+
+    // --- Bant tablosu: sütun = bant, satır = gündüz / gece ---
+    static const char *bands[SOLAR_BAND_COUNT] = {"80-40m", "30-20m", "17-15m", "12-10m"};
+    const lv_coord_t y0 = 248, lw = 92, cw = 84, gap = 4, rh = 34;
+    for (int c = 0; c < SOLAR_BAND_COUNT; c++) {
+        lv_obj_t *l = mkLabel(tab, &font_tr_16, COL_DIM, bands[c]);
+        lv_obj_set_width(l, cw);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(l, lw + c * (cw + gap), y0);
+    }
+    static const char *rows[2] = {"GÜNDÜZ", "GECE"};
+    for (int r = 0; r < 2; r++) {
+        lv_coord_t y = y0 + 22 + r * (rh + gap);
+        lv_obj_t *rl = mkLabel(tab, &font_tr_16, COL_DIM, rows[r]);
+        lv_obj_set_pos(rl, 0, y + 8);
+        for (int c = 0; c < SOLAR_BAND_COUNT; c++) {
+            lv_obj_t *cell = mkPanel(tab, lw + c * (cw + gap), y, cw, rh);
+            lv_obj_set_style_pad_all(cell, 0, 0);
+            lv_obj_set_style_radius(cell, 6, 0);
+            lv_obj_t *v = mkLabel(cell, &font_tr_20, COL_TEXT, "-");
+            lv_obj_center(v);
+            if (r == 0) solBandDay[c] = v; else solBandNight[c] = v;
+        }
+    }
+
+    // --- Bilgi paneli ---
+    lv_obj_t *ip = mkPanel(tab, 456, 248, 320, 94);
+    lv_obj_set_style_pad_all(ip, 6, 0);
+    solInfo = mkLabel(ip, &font_tr_16, COL_DIM, "Veri bekleniyor...");
+    lv_label_set_long_mode(solInfo, LV_LABEL_LONG_CLIP);
+    lv_obj_set_size(solInfo, 308, 60);
+    gmInfo = mkLabel(ip, &font_tr_16, COL_ACCENT, "");
+    lv_obj_align(gmInfo, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    gmShowInfo();
+}
+
+// uiTick'ten (250 ms). Yalnız YAYILIM görünür ve ekran açıkken çizer.
+static bool s_scrOffGm = false;          // scrSetOff yazar (tanım aşağıda)
+static void gmTick() {
+    if (!s_gmBuf || !s_gmCtx) return;
+    if (lv_scr_act() != s_main || s_scrOffGm || lv_tabview_get_tab_act(s_tabview) != TAB_YAY) return;
+    if (s_gmRow < 0) {
+        if (!g_timeSynced) { gmShowInfo(); return; }
+        uint32_t nowMs = lv_tick_get();
+        if (!gmDue(nowMs, s_gmLastMs, s_gmEver, s_gmMin)) return;
+        s_gmPending = time(nullptr);
+        gmPrepare(*s_gmCtx, s_gmPending);
+        s_gmLastMs = nowMs;
+        s_gmRow = 0;
+    }
+    int y1 = s_gmRow + GM_ROWS_PER_TICK;
+    if (y1 > GM_H) y1 = GM_H;
+    gmRenderRows(*s_gmCtx, s_gmRow, y1, s_gmBuf + (size_t)s_gmRow * GM_W);
+    s_gmRow = y1;
+    if (s_gmRow >= GM_H) {               // bitti: tek seferde ekrana
+        s_gmRow = -1;
+        s_gmEver = true;
+        s_gmDrawnAt = s_gmPending;
+        lv_obj_invalidate(gmCanvas);
+        gmPlaceDot(gmSunDot, s_gmCtx->sun.decDeg, s_gmCtx->sun.subLonDeg);
+        gmPlaceDot(gmMe, s_myLat, s_myLon);
+        gmShowInfo();
+    }
+}
+static void setTile(int i, const char *txt, lv_color_t col) {
+    lv_label_set_text(solVal[i], txt);
+    lv_obj_set_style_text_color(solVal[i], col, 0);
+}
+
+static void updateSolar() {
+    xSemaphoreTake(g_dataMutex, portMAX_DELAY);
+    SolarData s = g_solar;
+    xSemaphoreGive(g_dataMutex);
+
+    char buf[200];
+    if (s.valid) {
+        if (s.sfiValid) {
+            snprintf(buf, sizeof(buf), "%d", s.sfi);
+            setTile(0, buf, s.sfi >= 120 ? COL_GOOD : (s.sfi >= 90 ? COL_FAIR : COL_POOR));
+        } else setTile(0, "--", COL_DIM);
+        if (s.ssnValid) {
+            snprintf(buf, sizeof(buf), "%d", s.ssn);
+            setTile(1, buf, COL_TEXT);
+        } else setTile(1, "--", COL_DIM);
+        if (s.aValid) {
+            snprintf(buf, sizeof(buf), "%d", s.aIndex);
+            setTile(2, buf, s.aIndex < 10 ? COL_GOOD : (s.aIndex < 30 ? COL_FAIR : COL_POOR));
+        } else setTile(2, "--", COL_DIM);
+        if (s.kValid) {
+            snprintf(buf, sizeof(buf), "%d", s.kIndex);
+            setTile(3, buf, s.kIndex <= 3 ? COL_GOOD : (s.kIndex == 4 ? COL_FAIR : COL_POOR));
+        } else setTile(3, "--", COL_DIM);
+        char x = s.xray[0];
+        // 48 px font yalnız rakam, '.', '-', '?', A B C M X içerir (X-ray sınıfları)
+        setTile(4, s.xray[0] ? s.xray : "--", (x == 'X' || x == 'M') ? COL_POOR : (x == 'C' ? COL_FAIR : COL_GOOD));
+
+        for (int r = 0; r < SOLAR_BAND_COUNT; r++) {
+            lv_label_set_text(solBandDay[r], condText(s.bandDay[r]));
+            lv_obj_set_style_bg_color(lv_obj_get_parent(solBandDay[r]), condColor(s.bandDay[r]), 0);
+            lv_label_set_text(solBandNight[r], condText(s.bandNight[r]));
+            lv_obj_set_style_bg_color(lv_obj_get_parent(solBandNight[r]), condColor(s.bandNight[r]), 0);
+        }
+    }
+    char fetched[24] = "-";
+    if (s.fetchedAt) {
+        struct tm u;
+        gmtime_r(&s.fetchedAt, &u);
+        strftime(fetched, sizeof(fetched), "%H:%M UTC", &u);
+    }
+    snprintf(buf, sizeof(buf), "Veri: %s\nhamqsl.com · çekim %s · %d dk\n%s%s",
+             s.updated[0] ? s.updated : "-", fetched, SOLAR_REFRESH_MIN,
+             s.lastError[0] ? "Durum: " : "Durum: OK", s.lastError);
+    lv_label_set_text(solInfo, buf);
+}
+
+// ---------------------------------------------------------------------
+//  DX CLUSTER sekmesi
+// ---------------------------------------------------------------------
+static DxFilter s_dxf;
+static const char *filterMap[] = {"HEPSİ", "160", "80", "60", "40", "30", "20", "17", "15", "12", "10",
+                                  "6", "4", "2", "70cm", ""};
+static const char *modeMap[] = {"HEPSİ", "CW", "SSB", "DİJİTAL", "FT8", ""};   // DxMode sırasıyla
+#define DX_COLS 8
+#define DX_REFRESH_MS 1000              // tablo en çok saniyede bir yeniden kurulur
+static bool     s_dxDirty = true;
+static uint32_t s_dxLastBuild = 0;
+static uint32_t s_spotVerSeen = 0xFFFFFFFF;
+static Spot    *s_dxBuf = nullptr;      // halkanın kopyası (PSRAM)
+
+// Önce eşleşen satırları say, satır sayısını BİR kez ayarla, sonra doldur.
+static void rebuildSpotTable() {
+    if (!s_dxBuf) s_dxBuf = (Spot *)heap_caps_malloc(SPOT_RING * sizeof(Spot), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_dxBuf) return;
+    int n = spotRingCopy(s_dxBuf, SPOT_RING);           // en yeni üstte
+    static uint8_t pass[SPOT_RING];
+    int matches = 0;
+    for (int i = 0; i < n; i++) {
+        pass[i] = dxSpotPasses(s_dxBuf[i], s_dxf) ? 1 : 0;
+        matches += pass[i];
+    }
+    lv_table_set_row_cnt(dxTable, matches + 1);
+
+    char buf[24];
+    int row = 1;
+    for (int i = 0; i < n && row <= matches; i++) {
+        if (!pass[i]) continue;
+        const Spot &s = s_dxBuf[i];
+        SpotGeo g;
+        spotGeoOf(s, s_myLat, s_myLon, g);
+        lv_table_set_cell_value(dxTable, row, 0, s.timeZ);
+        snprintf(buf, sizeof(buf), "%.1f", s.freqKHz);
+        lv_table_set_cell_value(dxTable, row, 1, buf);
+        lv_table_set_cell_value(dxTable, row, 2, s.dx);
+        lv_table_set_cell_value(dxTable, row, 3, g.ctyPfx);
+        if (g.ok) fmtBearingDist(g.bearing, g.km, buf, sizeof(buf));
+        else strcpy(buf, "-");
+        lv_table_set_cell_value(dxTable, row, 4, buf);
+        lv_table_set_cell_value(dxTable, row, 5, bpTagOfKHz(s.freqKHz));   // R1 segment etiketi
+        lv_table_set_cell_value(dxTable, row, 6, s.spotter);
+        lv_table_set_cell_value(dxTable, row, 7, s.comment);
+        row++;
+    }
+    char cnt[48];
+    snprintf(cnt, sizeof(cnt), "%d / %d spot", matches, n);
+    lv_label_set_text(dxCount, cnt);
+    s_dxDirty = false;
+    s_dxLastBuild = lv_tick_get();
+}
+
+static void onFilter(lv_event_t *e) {
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    if (id == LV_BTNMATRIX_BTN_NONE) return;
+    // "HEPSİ" düğmesi dahili olarak "ALL" (bandOfKHz ile karşılaştırma)
+    if (id == 0) strcpy(s_dxf.band, "ALL");
+    else strlcpy(s_dxf.band, lv_btnmatrix_get_btn_text(bm, id), sizeof(s_dxf.band));
+    rebuildSpotTable();
+    lv_obj_scroll_to_y(dxTable, 0, LV_ANIM_OFF);
+}
+
+static void onModeFilter(lv_event_t *e) {
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    if (id == LV_BTNMATRIX_BTN_NONE || id >= DXM_COUNT) return;
+    s_dxf.mode = (DxMode)id;
+    rebuildSpotTable();
+    lv_obj_scroll_to_y(dxTable, 0, LV_ANIM_OFF);
+}
+
+static void onCallFilter(lv_event_t *e) {
+    lv_obj_t *ta = lv_event_get_target(e);
+    strlcpy(s_dxf.call, lv_textarea_get_text(ta), sizeof(s_dxf.call));
+    rebuildSpotTable();
+}
+
+static void onCallClear(lv_event_t *) {
+    lv_textarea_set_text(dxCallTa, "");          // VALUE_CHANGED -> onCallFilter
+    kbHide();
+}
+
+static void buildDxTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_all(tab, 6, 0);
+    dxFilterInit(s_dxf);
+
+    dxFilter = lv_btnmatrix_create(tab);
+    lv_btnmatrix_set_map(dxFilter, filterMap);
+    lv_btnmatrix_set_btn_ctrl_all(dxFilter, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(dxFilter, true);
+    lv_btnmatrix_set_btn_ctrl(dxFilter, 0, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_btnmatrix_set_btn_width(dxFilter, 0, 2);     // "HEPSİ"
+    lv_btnmatrix_set_btn_width(dxFilter, 14, 2);    // "70cm"
+    lv_obj_set_size(dxFilter, 680, 50);
+    lv_obj_set_pos(dxFilter, 0, 0);
+    lv_obj_set_style_text_font(dxFilter, &font_tr_16, 0);
+    lv_obj_set_style_pad_all(dxFilter, 4, 0);
+    lv_obj_set_style_pad_gap(dxFilter, 4, 0);
+    lv_obj_add_event_cb(dxFilter, onFilter, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    dxCount = mkLabel(tab, &font_tr_16, COL_DIM, "0 spot");
+    lv_obj_set_pos(dxCount, 688, 14);
+
+    // 2. satır: çağrı işareti filtresi (alt dize) + mod filtresi
+    lv_obj_t *cl = mkLabel(tab, &font_tr_16, COL_DIM, "Çağrı:");
+    lv_obj_set_pos(cl, 2, 68);
+    dxCallTa = mkTa(tab, 56, 56, 170, nullptr, 15, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_textarea_set_placeholder_text(dxCallTa, "ör. JA");
+    lv_textarea_set_accepted_chars(dxCallTa, TRKB_ACCEPT_CALL);   // Türkçe harf çağrıda olmaz
+    lv_obj_add_event_cb(dxCallTa, onCallFilter, LV_EVENT_VALUE_CHANGED, nullptr);
+    mkBtn(tab, 232, 56, 50, 44, LV_SYMBOL_CLOSE, onCallClear, lv_color_hex(0x37474F));
+
+    lv_obj_t *ml = mkLabel(tab, &font_tr_16, COL_DIM, "Mod:");
+    lv_obj_set_pos(ml, 292, 68);
+    dxMode = lv_btnmatrix_create(tab);
+    lv_btnmatrix_set_map(dxMode, modeMap);
+    lv_btnmatrix_set_btn_ctrl_all(dxMode, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(dxMode, true);
+    lv_btnmatrix_set_btn_ctrl(dxMode, 0, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_btnmatrix_set_btn_width(dxMode, 3, 2);       // "DİJİTAL"
+    lv_obj_set_size(dxMode, 430, 48);
+    lv_obj_set_pos(dxMode, 340, 54);
+    lv_obj_set_style_text_font(dxMode, &font_tr_16, 0);
+    lv_obj_set_style_pad_all(dxMode, 4, 0);
+    lv_obj_set_style_pad_gap(dxMode, 4, 0);
+    lv_obj_add_event_cb(dxMode, onModeFilter, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    dxTable = lv_table_create(tab);
+    lv_obj_set_pos(dxTable, 0, 106);
+    lv_obj_set_size(dxTable, 776, 254);
+    lv_table_set_col_cnt(dxTable, DX_COLS);
+    // ÜLKE: cty.dat birincil öneki; YÖN/MESAFE: istasyon lokatöründen büyük daire
+    // (spot yorumunda lokatör varsa o kullanılır); SEG: IARU R1 segmenti
+    static const lv_coord_t widths[DX_COLS] = {58, 88, 120, 58, 116, 50, 104, 182};
+    static const char *heads[DX_COLS] = {"UTC", "kHz", "DX", "ÜLKE", "YÖN/MESAFE", "SEG", "SPOTTER", "YORUM"};
+    for (int c = 0; c < DX_COLS; c++) {
+        lv_table_set_col_width(dxTable, c, widths[c]);
+        lv_table_set_cell_value(dxTable, 0, c, heads[c]);
+    }
+    lv_obj_set_style_text_font(dxTable, &font_tr_16, LV_PART_ITEMS);
+    lv_obj_set_style_pad_ver(dxTable, 6, LV_PART_ITEMS);
+    lv_obj_set_style_pad_hor(dxTable, 4, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(dxTable, COL_PANEL, LV_PART_ITEMS);
+    lv_obj_set_style_border_color(dxTable, lv_color_hex(0x263039), LV_PART_ITEMS);
+}
+
+static void pollSpots() {
+    if (g_spotVersion != s_spotVerSeen) {
+        s_spotVerSeen = g_spotVersion;
+        s_dxDirty = true;
+    }
+    // Yoğun akışta (ör. RBN) her spotta değil, en çok DX_REFRESH_MS'de bir kur
+    if (s_dxDirty && lv_tick_elaps(s_dxLastBuild) >= DX_REFRESH_MS) rebuildSpotTable();
+}
+
+// ---------------------------------------------------------------------
+//  BANT PLANI sekmesi (IARU Region 1; veri: lib/bandplan)
+// ---------------------------------------------------------------------
+#define BP_MAX_TAB_BANDS 16
+static const char *bpBtnMap[BP_MAX_TAB_BANDS + 1];
+static uint8_t     bpBtnBand[BP_MAX_TAB_BANDS];     // düğme -> bpBandAt indeksi
+
+static void showBand(size_t bi) {
+    const BpBand *bd = bpBandAt(bi);
+    if (!bd) return;
+    char a[16], b[16], info[300];
+    char tr[160] = "";
+    size_t trLen = 0;
+    for (size_t t = 0; t < bpTrCount(); t++) {
+        const BpTrRange *r = bpTrAt(t);
+        if (r->hiHz <= bd->loHz || r->loHz >= bd->hiHz) continue;
+        bpFmtMHz(r->loHz, a, sizeof(a));
+        bpFmtMHz(r->hiHz, b, sizeof(b));
+        int w = snprintf(tr + trLen, sizeof(tr) - trLen, "%s%s-%s%s",
+                         trLen ? ", " : "", a, b, r->status == 'S' ? "(S)" : "");
+        if (w < 0 || (size_t)w >= sizeof(tr) - trLen) break;
+        trLen += (size_t)w;
+    }
+    if (!trLen) snprintf(tr, sizeof(tr), "tahsis yok");
+    bpFmtMHz(bd->loHz, a, sizeof(a));
+    bpFmtMHz(bd->hiHz, b, sizeof(b));
+    char marks[64] = "";
+    for (size_t m = 0; m < bpMarkCount(); m++) {
+        const BpMark *mk = bpMarkAt(m);
+        if (mk->hz < bd->loHz || mk->hz > bd->hiHz) continue;
+        char f[16];
+        bpFmtMHz(mk->hz, f, sizeof(f));
+        snprintf(marks, sizeof(marks), "   %s %s (%s, plan dışı)", mk->text, f, mk->source);
+    }
+    const char *sb = bpSsbSideband(bd);
+    snprintf(info, sizeof(info), "%s R1 %s-%s  SSB: %s  TR: %s%s", bd->name, a, b,
+             sb ? sb : "yok", tr, marks);
+    lv_label_set_text(bpInfo, info);
+
+    lv_table_set_row_cnt(bpTable, bd->segCount + 1);       // bir kez
+    char bw[8], rng[40];
+    for (uint16_t k = 0; k < bd->segCount; k++) {
+        const BpSegment *sg = bpSegmentAt(bd->firstSeg + k);
+        bpFmtMHz(sg->loHz, a, sizeof(a));
+        if (sg->loHz == sg->hiHz) snprintf(rng, sizeof(rng), "%s", a);
+        else { bpFmtMHz(sg->hiHz, b, sizeof(b)); snprintf(rng, sizeof(rng), "%s-%s", a, b); }
+        bpFmtBw(sg->bwHz, bw, sizeof(bw));
+        lv_table_set_cell_value(bpTable, k + 1, 0, rng);
+        lv_table_set_cell_value(bpTable, k + 1, 1, bw);
+        lv_table_set_cell_value(bpTable, k + 1, 2, sg->tag);
+        lv_table_set_cell_value(bpTable, k + 1, 3, bpTrLabel(sg->loHz, sg->hiHz));
+        lv_table_set_cell_value(bpTable, k + 1, 4, sg->usage);
+    }
+    lv_obj_scroll_to_y(bpTable, 0, LV_ANIM_OFF);
+}
+
+static void onBandBtn(lv_event_t *e) {
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    if (id == LV_BTNMATRIX_BTN_NONE || id >= BP_MAX_TAB_BANDS) return;
+    showBand(bpBtnBand[id]);
+}
+
+static void buildBandPlanTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_all(tab, 6, 0);
+
+    size_t n = 0;
+    for (size_t i = 0; i < bpBandCount() && n < BP_MAX_TAB_BANDS; i++) {
+        const BpBand *bd = bpBandAt(i);
+        if (!bd->tabVisible) continue;
+        bpBtnMap[n] = bd->btn;
+        bpBtnBand[n] = (uint8_t)i;
+        n++;
+    }
+    bpBtnMap[n] = "";
+
+    bpBtns = lv_btnmatrix_create(tab);
+    lv_btnmatrix_set_map(bpBtns, bpBtnMap);
+    lv_btnmatrix_set_btn_ctrl_all(bpBtns, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(bpBtns, true);
+    if (n > 0) lv_btnmatrix_set_btn_width(bpBtns, n - 1, 2);   // "70cm" daha geniş
+    lv_obj_set_size(bpBtns, 776, 50);
+    lv_obj_set_pos(bpBtns, 0, 0);
+    lv_obj_set_style_text_font(bpBtns, &font_tr_16, 0);
+    lv_obj_set_style_pad_all(bpBtns, 4, 0);
+    lv_obj_set_style_pad_gap(bpBtns, 4, 0);
+    lv_obj_add_event_cb(bpBtns, onBandBtn, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    bpInfo = mkLabel(tab, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(bpInfo, LV_LABEL_LONG_SCROLL_CIRCULAR);   // 70cm TR listesi uzun
+    lv_obj_set_width(bpInfo, 776);
+    lv_obj_set_pos(bpInfo, 4, 54);
+
+    bpTable = lv_table_create(tab);
+    lv_obj_set_pos(bpTable, 0, 76);
+    lv_obj_set_size(bpTable, 776, 280);
+    lv_table_set_col_cnt(bpTable, 5);
+    static const lv_coord_t widths[5] = {186, 62, 58, 86, 384};
+    static const char *heads[5] = {"MHz", "BW", "TÜR", "TR", "KULLANIM"};
+    for (int c = 0; c < 5; c++) {
+        lv_table_set_col_width(bpTable, c, widths[c]);
+        lv_table_set_cell_value(bpTable, 0, c, heads[c]);
+    }
+    lv_obj_set_style_text_font(bpTable, &font_tr_16, LV_PART_ITEMS);
+    lv_obj_set_style_pad_ver(bpTable, 5, LV_PART_ITEMS);
+    lv_obj_set_style_pad_hor(bpTable, 5, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(bpTable, COL_PANEL, LV_PART_ITEMS);
+    lv_obj_set_style_border_color(bpTable, lv_color_hex(0x263039), LV_PART_ITEMS);
+
+    for (size_t k = 0; k < n; k++) {
+        if (!strcmp(bpBtnMap[k], "20")) {
+            lv_btnmatrix_set_btn_ctrl(bpBtns, k, LV_BTNMATRIX_CTRL_CHECKED);
+            showBand(bpBtnBand[k]);
+            break;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+//  UYDU sekmesi (README 18)
+// ---------------------------------------------------------------------
+// Yerleşim: durum satırı (y0) | başlık (y26) | geçiş listesi (0,48) 520x298,
+// GEO paneli (528,26) 248x190, bilgi paneli (528,224) 248x122.
+// Liste lv_table değil: sütun başına TEK etiket, metin PSRAM'de
+// (lv_label_set_text_static) -> LVGL yığınından (dahili RAM) hücre ayrılmaz.
+#define SAT_ROW_H  28
+#define SAT_COLS   6
+#define SAT_TXT_CAP 2048
+static const lv_coord_t SAT_COLW[SAT_COLS] = {128, 92, 52, 56, 150, 32};
+static lv_obj_t *satStatus, *satList, *satCol[SAT_COLS], *satGeoName, *satGeoVal, *satInfo;
+static char     *s_satTxt[SAT_COLS + 3];          // sütunlar + GEO ad/değer + bilgi (PSRAM)
+static SatView  *s_satView = nullptr;             // PSRAM kopya
+static uint8_t   s_satRowIdx[SAT_PASS_MAX];
+static int       s_satRows = 0;
+static bool      s_satDirty = true;
+
+static void onSatListClick(lv_event_t *) {
+    lv_indev_t *in = lv_indev_get_act();
+    if (!in) return;
+    lv_point_t pt;
+    lv_indev_get_point(in, &pt);
+    lv_area_t a;
+    lv_obj_get_content_coords(satList, &a);
+    int row = (pt.y - a.y1 + lv_obj_get_scroll_y(satList)) / SAT_ROW_H;
+    if (row < 0 || row >= s_satRows) return;
+    Settings s = settingsGet();
+    s.satRem ^= (1UL << s_satRowIdx[row]);         // hatırlatma aç/kapa (uydu başına)
+    settingsApply(s);                               // LVGL görevi (dahili yığın): NVS güvenli
+    s_satDirty = true;
+}
+
+static void buildSatTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+    s_satView = (SatView *)heap_caps_calloc(1, sizeof(SatView), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    for (int i = 0; i < SAT_COLS + 3; i++) {
+        s_satTxt[i] = (char *)heap_caps_calloc(1, SAT_TXT_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_satTxt[i]) s_satView = nullptr;      // biri bile yoksa sekme boş kalır
+    }
+    satStatus = mkLabel(tab, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(satStatus, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(satStatus, 776);
+    static const char *heads[SAT_COLS] = {"UYDU", "AOS (TA)", "SÜRE", "TEPE", "YÖN (AOS>TEPE>LOS)", LV_SYMBOL_BELL};
+    lv_coord_t x = 8;
+    for (int c = 0; c < SAT_COLS; c++) {
+        lv_obj_t *h = mkLabel(tab, &font_tr_16, COL_DIM, heads[c]);
+        lv_obj_set_pos(h, x, 26);
+        x += SAT_COLW[c];
+    }
+    satList = mkPanel(tab, 0, 48, 520, 298);
+    lv_obj_set_style_pad_all(satList, 4, 0);
+    lv_obj_set_style_pad_left(satList, 8, 0);
+    lv_obj_add_flag(satList, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(satList, LV_DIR_VER);
+    lv_obj_add_event_cb(satList, onSatListClick, LV_EVENT_CLICKED, nullptr);
+    x = 0;
+    for (int c = 0; c < SAT_COLS; c++) {
+        satCol[c] = mkLabel(satList, &font_tr_16, c == 0 ? COL_TEXT : COL_TEXT, "");
+        lv_obj_set_style_text_line_space(satCol[c], SAT_ROW_H - font_tr_16.line_height, 0);
+        lv_label_set_long_mode(satCol[c], LV_LABEL_LONG_CLIP);
+        lv_obj_set_width(satCol[c], SAT_COLW[c] - 4);
+        lv_obj_set_pos(satCol[c], x, 2);
+        x += SAT_COLW[c];
+    }
+    lv_label_set_recolor(satCol[1], true);
+    lv_obj_set_style_text_color(satCol[5], COL_FAIR, 0);
+
+    lv_obj_t *gp = mkPanel(tab, 528, 26, 248, 190);
+    lv_obj_t *gt = mkLabel(gp, &font_tr_16, COL_ACCENT, "Yerli GEO: azimut / yükseklik");
+    lv_obj_set_pos(gt, 0, 0);
+    satGeoName = mkLabel(gp, &font_tr_16, COL_TEXT, "");
+    lv_obj_set_style_text_line_space(satGeoName, 8, 0);
+    lv_obj_set_pos(satGeoName, 0, 26);
+    satGeoVal = mkLabel(gp, &font_tr_16, COL_TEXT, "");
+    lv_obj_set_style_text_line_space(satGeoVal, 8, 0);
+    lv_obj_set_style_text_align(satGeoVal, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_width(satGeoVal, 120);
+    lv_obj_set_pos(satGeoVal, 112, 26);
+
+    lv_obj_t *ip = mkPanel(tab, 528, 224, 248, 122);
+    satInfo = mkLabel(ip, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(satInfo, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(satInfo, 232);
+}
+
+static void fmtHM(char *b, size_t n, int64_t t, const struct tm &today) {
+    time_t tt = (time_t)t;
+    struct tm l;
+    localtime_r(&tt, &l);
+    snprintf(b, n, "%02d:%02d%s", l.tm_hour, l.tm_min, l.tm_yday != today.tm_yday ? " +1" : "");
+}
+
+static void updateSatTab() {
+    if (!s_satView || !satCopyView(s_satView)) {
+        lv_label_set_text(satStatus, "Uydu geçişleri: PSRAM ayrılamadı");
+        return;
+    }
+    const SatView &v = *s_satView;
+    Settings s = settingsGet();
+    time_t now = time(nullptr);
+    struct tm today;
+    localtime_r(&now, &today);
+
+    char *t[SAT_COLS];
+    size_t k[SAT_COLS] = {0};
+    for (int c = 0; c < SAT_COLS; c++) { t[c] = s_satTxt[c]; t[c][0] = 0; }
+    s_satRows = 0;
+    for (int i = 0; i < v.nPass && s_satRows < SAT_PASS_MAX; i++) {
+        const SatPassRow &r = v.pass[i];
+        if (r.p.los < (int64_t)now || !spSatEnabled(r.idx, s.satGrp, s.satOn)) continue;
+        const SatInfo &si = SAT_CATALOG[r.idx];
+        const char *nl = s_satRows ? "\n" : "";
+        char a[32];
+        bool live = r.p.inProgress || r.p.aos <= (int64_t)now;
+        if (live) snprintf(a, sizeof(a), "#2E9E44 ŞİMDİ#");
+        else fmtHM(a, sizeof(a), r.p.aos, today);
+        k[0] += snprintf(t[0] + k[0], SAT_TXT_CAP - k[0], "%s%s%s", nl, si.name, si.uncertain ? " ?" : "");
+        k[1] += snprintf(t[1] + k[1], SAT_TXT_CAP - k[1], "%s%s", nl, a);
+        k[2] += snprintf(t[2] + k[2], SAT_TXT_CAP - k[2], "%s%d dk", nl, (int)((r.p.los - r.p.aos + 30) / 60));
+        k[3] += snprintf(t[3] + k[3], SAT_TXT_CAP - k[3], "%s%.0f°", nl, (double)r.p.maxEl);
+        k[4] += snprintf(t[4] + k[4], SAT_TXT_CAP - k[4], "%s%s > %s > %s", nl, spCompass8(r.p.azAos),
+                         spCompass8(r.p.azMax), spCompass8(r.p.azLos));
+        k[5] += snprintf(t[5] + k[5], SAT_TXT_CAP - k[5], "%s%s", nl, (s.satRem & (1UL << r.idx)) ? LV_SYMBOL_BELL : " ");
+        s_satRowIdx[s_satRows++] = r.idx;
+        for (int c = 0; c < SAT_COLS; c++) if (k[c] >= SAT_TXT_CAP) k[c] = SAT_TXT_CAP - 1;
+    }
+    if (!s_satRows) {
+        snprintf(t[0], SAT_TXT_CAP, "%s", v.nTleOk == 0 ? "TLE bekleniyor (Celestrak)..."
+                                          : v.computing ? "Hesaplanıyor..."
+                                          : "24 saatte uygun geçiş yok");
+        lv_label_set_long_mode(satCol[0], LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(satCol[0], 480);
+    } else {
+        lv_label_set_long_mode(satCol[0], LV_LABEL_LONG_CLIP);
+        lv_obj_set_width(satCol[0], SAT_COLW[0] - 4);
+    }
+    for (int c = 0; c < SAT_COLS; c++) lv_label_set_text_static(satCol[c], t[c]);
+
+    // GEO (çanak yönü) ve şu an yukarıda olan LEO
+    char *gn = s_satTxt[SAT_COLS], *gv = s_satTxt[SAT_COLS + 1], *inf = s_satTxt[SAT_COLS + 2];
+    size_t a = 0, b = 0, c = 0;
+    gn[0] = gv[0] = inf[0] = 0;
+    for (int i = 0; i < SAT_COUNT; i++) {
+        const SatInfo &si = SAT_CATALOG[i];
+        if (si.group != SG_GEO || !spSatEnabled(i, s.satGrp, s.satOn)) continue;
+        const char *nl = a ? "\n" : "";
+        a += snprintf(gn + a, SAT_TXT_CAP - a, "%s%s", nl, si.name);
+        if (v.lookOk[i]) b += snprintf(gv + b, SAT_TXT_CAP - b, "%s%s%.0f° / %.0f°", nl, v.geoApprox[i] ? "~" : "",
+                                       (double)v.az[i], (double)v.el[i]);
+        else b += snprintf(gv + b, SAT_TXT_CAP - b, "%s-", nl);
+    }
+    if (!a) snprintf(gn, SAT_TXT_CAP, "(grup kapalı)");
+    lv_label_set_text_static(satGeoName, gn);
+    lv_label_set_text_static(satGeoVal, gv);
+    c += snprintf(inf + c, SAT_TXT_CAP - c, "Şimdi yukarıda:");
+    int up = 0;
+    for (int i = 0; i < SAT_COUNT; i++) {
+        if (SAT_CATALOG[i].group == SG_GEO || !v.lookOk[i] || v.el[i] <= 0 || !spSatEnabled(i, s.satGrp, s.satOn)) continue;
+        c += snprintf(inf + c, SAT_TXT_CAP - c, "%s %s %.0f° %s", up ? "," : "", SAT_CATALOG[i].name, (double)v.el[i],
+                      spCompass8(v.az[i]));
+        up++;
+        if (c > 200) break;
+    }
+    if (!up) c += snprintf(inf + c, SAT_TXT_CAP - c, " yok");
+    snprintf(inf + c, SAT_TXT_CAP - c, "\nSatıra dokun: " LV_SYMBOL_BELL " hatırlatma\n(%u dk önce, bildirim şeridi)", (unsigned)s.satRmin);
+    lv_label_set_text_static(satInfo, inf);
+
+    char st[160];
+    char ft[16] = "-";
+    if (v.tleFetchedAt) {
+        struct tm u;
+        gmtime_r(&v.tleFetchedAt, &u);
+        snprintf(ft, sizeof(ft), "%02d:%02d UTC", u.tm_hour, u.tm_min);
+    }
+    snprintf(st, sizeof(st), "TLE %u/%d (Celestrak %s) · en düşük tepe %u° · 24 saat%s%s%s", (unsigned)v.nTleOk,
+             SAT_COUNT, ft, (unsigned)s.satEl, v.computing ? " · hesaplanıyor..." : "", v.err[0] ? " · son hata: " : "",
+             v.err);
+    if (strcmp(lv_label_get_text(satStatus), st) != 0) lv_label_set_text(satStatus, st);
+    s_satDirty = false;
+}
+
+// uiTick'ten: yalnız UYDU sekmesi açıkken; veri, ayar ya da dakika değişince
+static void satTick(time_t now) {
+    static uint32_t verSeen = 0xFFFFFFFF, setSeen = 0xFFFFFFFF;
+    static time_t   minSeen = 0;
+    if (lv_tabview_get_tab_act(s_tabview) != TAB_SAT) { s_satDirty = true; return; }
+    if (g_satVersion != verSeen || g_settingsVersion != setSeen || now / 60 != minSeen) s_satDirty = true;
+    if (!s_satDirty) return;
+    verSeen = g_satVersion;
+    setSeen = g_settingsVersion;
+    minSeen = now / 60;
+    updateSatTab();
+}
+
+// ---------------------------------------------------------------------
+//  APRS sekmesi (README 19)
+// ---------------------------------------------------------------------
+// Yerleşim: durum (y0, w 640) + sıralama düğmesi (656,0) | başlık (y26) |
+// liste (0,48) 776x298. Sütun başına tek etiket, metin PSRAM'de.
+#define APRS_COLS 7
+#define APRS_TXT_CAP 4096
+static const lv_coord_t APRS_COLW[APRS_COLS] = {124, 112, 84, 84, 78, 58, 220};
+static lv_obj_t *aprsStatus, *aprsList, *aprsCol[APRS_COLS], *aprsSortLbl;
+static char     *s_aprsTxt[APRS_COLS];
+static AprsView *s_aprsView = nullptr;
+static bool      s_aprsByDist = true, s_aprsDirty = true;
+
+static void onAprsSort(lv_event_t *) {
+    s_aprsByDist = !s_aprsByDist;
+    lv_label_set_text(aprsSortLbl, s_aprsByDist ? "Mesafe" : "Son duyulan");
+    s_aprsDirty = true;
+}
+
+static void buildAprsTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+    s_aprsView = (AprsView *)heap_caps_calloc(1, sizeof(AprsView), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    for (int i = 0; i < APRS_COLS; i++) {
+        s_aprsTxt[i] = (char *)heap_caps_calloc(1, APRS_TXT_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_aprsTxt[i]) s_aprsView = nullptr;
+    }
+    aprsStatus = mkLabel(tab, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(aprsStatus, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(aprsStatus, 640);
+    lv_obj_t *b = mkBtn(tab, 656, -4, 120, 28, "", onAprsSort, lv_color_hex(0x37474F));
+    aprsSortLbl = lv_obj_get_child(b, 0);
+    lv_obj_set_style_text_font(aprsSortLbl, &font_tr_16, 0);
+    lv_label_set_text(aprsSortLbl, "Mesafe");
+    static const char *heads[APRS_COLS] = {"ÇAĞRI", "TÜR", "MESAFE", "YÖN", "HIZ", "SON", "YORUM"};
+    lv_coord_t x = 8;
+    for (int c = 0; c < APRS_COLS; c++) {
+        lv_obj_t *h = mkLabel(tab, &font_tr_16, COL_DIM, heads[c]);
+        lv_obj_set_pos(h, x, 26);
+        x += APRS_COLW[c];
+    }
+    aprsList = mkPanel(tab, 0, 48, 776, 298);
+    lv_obj_set_style_pad_all(aprsList, 4, 0);
+    lv_obj_set_style_pad_left(aprsList, 8, 0);
+    lv_obj_add_flag(aprsList, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(aprsList, LV_DIR_VER);
+    x = 0;
+    for (int c = 0; c < APRS_COLS; c++) {
+        aprsCol[c] = mkLabel(aprsList, &font_tr_16, c == 6 ? COL_DIM : COL_TEXT, "");
+        lv_obj_set_style_text_line_space(aprsCol[c], SAT_ROW_H - font_tr_16.line_height, 0);
+        lv_label_set_long_mode(aprsCol[c], LV_LABEL_LONG_CLIP);
+        lv_obj_set_width(aprsCol[c], APRS_COLW[c] - 4);
+        lv_obj_set_pos(aprsCol[c], x, 2);
+        x += APRS_COLW[c];
+    }
+    lv_label_set_recolor(aprsCol[0], true);
+}
+
+static void updateAprsTab() {
+    if (!s_aprsView || !aprsCopyView(s_aprsView)) {
+        lv_label_set_text(aprsStatus, "APRS: PSRAM ayrılamadı");
+        return;
+    }
+    const AprsView &v = *s_aprsView;
+    Settings s = settingsGet();
+    int64_t now = (int64_t)time(nullptr);
+    static uint8_t idx[APRS_MAX_ST];
+    int n = aprsSorted(v.tab, idx, APRS_MAX_ST, s_aprsByDist);
+    char *t[APRS_COLS];
+    size_t k[APRS_COLS] = {0};
+    for (int c = 0; c < APRS_COLS; c++) { t[c] = s_aprsTxt[c]; t[c][0] = 0; }
+    for (int r = 0; r < n; r++) {
+        const AprsStation &a = v.tab.st[idx[r]];
+        const char *nl = r ? "\n" : "";
+        if (a.inside) k[0] += snprintf(t[0] + k[0], APRS_TXT_CAP - k[0], "%s#C99A06 %s#", nl, a.call);
+        else          k[0] += snprintf(t[0] + k[0], APRS_TXT_CAP - k[0], "%s%s", nl, a.call);
+        k[1] += snprintf(t[1] + k[1], APRS_TXT_CAP - k[1], "%s%s", nl, aprsSymbolName(a.symTable, a.symCode));
+        k[2] += snprintf(t[2] + k[2], APRS_TXT_CAP - k[2], "%s%.1f km", nl, (double)a.km);
+        k[3] += snprintf(t[3] + k[3], APRS_TXT_CAP - k[3], "%s%.0f° %s", nl, (double)a.brg, spCompass8(a.brg));
+        if (a.speedKmh > 0) k[4] += snprintf(t[4] + k[4], APRS_TXT_CAP - k[4], "%s%d km/s", nl, a.speedKmh);
+        else                k[4] += snprintf(t[4] + k[4], APRS_TXT_CAP - k[4], "%s-", nl);
+        k[5] += snprintf(t[5] + k[5], APRS_TXT_CAP - k[5], "%s%d dk", nl, (int)((now - a.lastHeard) / 60));
+        k[6] += snprintf(t[6] + k[6], APRS_TXT_CAP - k[6], "%s%s", nl, a.comment[0] ? a.comment : " ");
+        for (int c = 0; c < APRS_COLS; c++) if (k[c] >= APRS_TXT_CAP) k[c] = APRS_TXT_CAP - 1;
+    }
+    if (!n) {
+        snprintf(t[0], APRS_TXT_CAP, "%s", !s.aprsOn ? "APRS-IS kapalı: AYARLAR > APRS-IS (yalnız dinleme, paket gönderilmez)"
+                                         : v.state == AIS_ONLINE ? "Çevrimiçi, henüz istasyon duyulmadı"
+                                         : "Bağlanıyor...");
+        lv_label_set_long_mode(aprsCol[0], LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(aprsCol[0], 740);
+    } else {
+        lv_label_set_long_mode(aprsCol[0], LV_LABEL_LONG_CLIP);
+        lv_obj_set_width(aprsCol[0], APRS_COLW[0] - 4);
+    }
+    for (int c = 0; c < APRS_COLS; c++) lv_label_set_text_static(aprsCol[c], t[c]);
+
+    char st[192], al[16];
+    if (s.aprsAl) snprintf(al, sizeof(al), "%u km", (unsigned)s.aprsAl);
+    else strlcpy(al, "kapalı", sizeof(al));
+    if (!s.aprsOn) snprintf(st, sizeof(st), "APRS-IS kapalı");
+    else snprintf(st, sizeof(st), "%s%s%s · filtre %u km · %d istasyon · alarm %s%s%s",
+                  AIS_STATE_TXT[v.state < 6 ? v.state : 5], v.server[0] ? " · " : "", v.server, (unsigned)s.aprsRad, n,
+                  al, v.err[0] ? " · " : "", v.err);
+    if (strcmp(lv_label_get_text(aprsStatus), st) != 0) lv_label_set_text(aprsStatus, st);
+    s_aprsDirty = false;
+}
+
+// uiTick'ten: yalnız APRS sekmesi açıkken; en çok 2 sn'de bir
+static void aprsTick(time_t now) {
+    static uint32_t verSeen = 0xFFFFFFFF, setSeen = 0xFFFFFFFF, lastMs = 0;
+    static time_t   minSeen = 0;
+    if (lv_tabview_get_tab_act(s_tabview) != TAB_APRS) { s_aprsDirty = true; return; }
+    if (g_aprsVersion != verSeen || g_settingsVersion != setSeen || now / 60 != minSeen) s_aprsDirty = true;
+    if (!s_aprsDirty || (lastMs && lv_tick_elaps(lastMs) < 2000)) return;
+    verSeen = g_aprsVersion;
+    setSeen = g_settingsVersion;
+    minSeen = now / 60;
+    lastMs = lv_tick_get();
+    updateAprsTab();
+}
+
+// ---------------------------------------------------------------------
+//  Sekmeler arası otomatik gezinme (AYARLAR'dan; varsayılan KAPALI)
+//  Kapalıyken zamanlayıcı YOKTUR (silinir). Açıkken 1 sn'lik zamanlayıcı
+//  lib/autonav kararını uygular: AYARLAR'dayken bekler, dokunulunca 60 sn durur.
+// ---------------------------------------------------------------------
+static lv_timer_t *s_anTimer = nullptr;
+static uint32_t    s_anLastSwitch = 0;
+static uint16_t    s_anSec = AN_DEFAULT_SEC;
+static lv_obj_t   *anSwitch, *anSlider, *anValue, *anSliderLbl;
+
+static bool s_scrOffForAn = false;       // ekran koruyucu kapalıyken gezinme durur
+static void anTick(lv_timer_t *) {
+    if (lv_scr_act() != s_main) return;
+    if (s_scrOffForAn) { s_anLastSwitch = lv_tick_get(); return; }
+    if (s_kb && !lv_obj_has_flag(s_kb, LV_OBJ_FLAG_HIDDEN)) { s_anLastSwitch = lv_tick_get(); return; }
+    int cur = lv_tabview_get_tab_act(s_tabview);
+    uint32_t sinceTouch = lv_disp_get_inactive_time(nullptr);
+    if (!anShouldAdvance(lv_tick_elaps(s_anLastSwitch), sinceTouch, s_anSec, cur)) return;
+    int next = anNextTab(cur);
+    if (next < 0) return;
+    lv_tabview_set_act(s_tabview, next, LV_ANIM_OFF);   // olay üretmez:
+    updateHdrClock(time(nullptr));                       // üst çubuk saatini elle tazele
+    s_anLastSwitch = lv_tick_get();
+}
+
+static void anApply(bool on, uint16_t sec) {
+    s_anSec = anClampSec(sec);
+    if (on && !s_anTimer) {
+        s_anTimer = lv_timer_create(anTick, 1000, nullptr);
+        s_anLastSwitch = lv_tick_get();
+        Serial.printf("[UI] Otomatik gezinme ACIK (%u sn)\n", (unsigned)s_anSec);
+    } else if (!on && s_anTimer) {
+        lv_timer_del(s_anTimer);        // kapalıyken hiçbir zamanlayıcı çalışmaz
+        s_anTimer = nullptr;
+        Serial.println("[UI] Otomatik gezinme KAPALI");
+    }
+}
+
+static void anShowControls(bool on, uint16_t sec) {
+    if (on) lv_obj_add_state(anSwitch, LV_STATE_CHECKED); else lv_obj_clear_state(anSwitch, LV_STATE_CHECKED);
+    lv_slider_set_value(anSlider, sec, LV_ANIM_OFF);
+    char b[16];
+    snprintf(b, sizeof(b), "%u sn", (unsigned)sec);
+    lv_label_set_text(anValue, b);
+    if (on) {
+        lv_obj_clear_flag(anSlider, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(anValue, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(anSliderLbl, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(anSlider, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(anValue, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(anSliderLbl, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void onAnSwitch(lv_event_t *) {
+    Settings s = settingsGet();
+    s.autoNavOn = lv_obj_has_state(anSwitch, LV_STATE_CHECKED);
+    anApply(s.autoNavOn, s.autoNavSec);          // hemen başlar / hemen durur
+    anShowControls(s.autoNavOn, s.autoNavSec);
+    settingsApply(s);                            // NVS
+}
+
+static void onAnSlider(lv_event_t *e) {
+    uint16_t v = anClampSec(lv_slider_get_value(anSlider));
+    char b[16];
+    snprintf(b, sizeof(b), "%u sn", (unsigned)v);
+    lv_label_set_text(anValue, b);
+    s_anSec = v;
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {   // NVS'e yalnız bırakınca yaz
+        Settings s = settingsGet();
+        s.autoNavSec = v;
+        settingsApply(s);
+    }
+}
+
+static void onTabChanged(lv_event_t *) {
+    s_anLastSwitch = lv_tick_get();      // elle geçiş de sayacı sıfırlar
+    kbHide();
+    updateHdrClock(time(nullptr));       // SAAT'e girip çıkınca üst çubuk saati
+}
+
+// ---------------------------------------------------------------------
+//  AYARLAR sekmesi (kaydırılabilir uzun sayfa)
+// ---------------------------------------------------------------------
+static lv_obj_t *taCall, *taLoc, *taHost, *taPort, *taLogin, *setStatus;
+static lv_obj_t *taOpName, *taOpMail;
+static lv_obj_t *brSlider, *brValue;
+static void brShow(uint8_t pct);
+static void ssShowControls(const Settings &s);
+static lv_obj_t *wlPanel, *wlRows[WL_MAX], *wlName[WL_MAX], *wlRssi[WL_MAX], *wlStatus;
+static lv_obj_t *taSsid, *taPass, *taWebPass, *webInfo;
+static char      wlSsidCopy[WL_MAX][WL_SSID_MAX + 1];   // sil onayı için
+static uint32_t  s_wlVerSeen = 0xFFFFFFFF;
+static uint32_t  s_setVerSeen = 0xFFFFFFFF;
+
+static void setMsg(lv_obj_t *lbl, bool ok, const char *txt) {
+    lv_obj_set_style_text_color(lbl, ok ? COL_GOOD : COL_POOR, 0);
+    lv_label_set_text(lbl, txt);
+}
+
+// Metin kutusunu yalnız KAYITLI değer değiştiyse yaz: parlaklık/saat görünümü
+// kaydı ya da başka alanın kaydı, kullanıcının henüz Kaydet'e basmadığı
+// düzenlemeleri silmesin.
+static void taSync(lv_obj_t *ta, const char *now, const char *prev, bool force) {
+    if (force || strcmp(now, prev) != 0) lv_textarea_set_text(ta, now);
+}
+
+static void fillSettingsFields() {
+    static bool     s_filled = false;
+    static Settings s_prev;
+    Settings s = settingsGet();
+    char port[8], pport[8];
+    snprintf(port, sizeof(port), "%u", s.clusterPort);
+    snprintf(pport, sizeof(pport), "%u", s_prev.clusterPort);
+    bool f = !s_filled;
+    taSync(taCall, s.callsign, s_prev.callsign, f);
+    taSync(taLoc, s.locator, s_prev.locator, f);
+    taSync(taHost, s.clusterHost, s_prev.clusterHost, f);
+    taSync(taPort, port, pport, f);
+    taSync(taLogin, s.clusterLogin, s_prev.clusterLogin, f);
+    taSync(taOpName, s.opName, s_prev.opName, f);
+    taSync(taOpMail, s.opEmail, s_prev.opEmail, f);
+    s_prev = s;
+    s_filled = true;
+    brShow(s.brightPct);
+    ssShowControls(s);
+    anShowControls(s.autoNavOn, s.autoNavSec);
+    anApply(s.autoNavOn, s.autoNavSec);
+    refreshStationPos();
+    extShowControls(s);
+    s_dxDirty = true;                    // yön/mesafe yeni lokatöre göre
+}
+
+static void upperTrim(const char *in, char *out, size_t n) {
+    size_t k = 0;
+    for (const char *p = in; *p && k + 1 < n; ++p)
+        if (*p != ' ') out[k++] = (char)toupper((unsigned char)*p);
+    out[k] = 0;
+}
+
+// İstasyon + operatör + cluster tek grupta, tek "Kaydet". Hepsi doğrulanmadan
+// hiçbiri yazılmaz. Çağrı/lokatör/giriş/sunucu yalnız ASCII kabul eder (Türkçe
+// harf girilirse burada reddedilir; ekran klavyesi zaten kabul etmez).
+static void onSaveSettings(lv_event_t *) {
+    kbHide();
+    Settings s = settingsGet();
+    char call[16], loc[8], login[16], name[96], mail[96];
+    upperTrim(lv_textarea_get_text(taCall), call, sizeof(call));
+    upperTrim(lv_textarea_get_text(taLoc), loc, sizeof(loc));
+    upperTrim(lv_textarea_get_text(taLogin), login, sizeof(login));
+    opClean(lv_textarea_get_text(taOpName), name, sizeof(name));
+    opClean(lv_textarea_get_text(taOpMail), mail, sizeof(mail));
+    const char *host = lv_textarea_get_text(taHost);
+    long port = atol(lv_textarea_get_text(taPort));
+    if (!callValid(call)) { setMsg(setStatus, false, "Çağrı işareti geçersiz: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)"); return; }
+    if (!locValid(loc)) { setMsg(setStatus, false, "Lokatör geçersiz: 4 ya da 6 karakter (ör. KN41GX)"); return; }
+    if (!opNameValid(name)) { setMsg(setStatus, false, "Ad soyad en çok 40 bayt olmalı (Türkçe harf 2 bayt)"); return; }
+    if (!opEmailValid(mail)) { setMsg(setStatus, false, "E-posta geçersiz: içinde @ olmalı, boşluk olmamalı, en çok 64 bayt"); return; }
+    if (!callValid(login)) { setMsg(setStatus, false, "Cluster girişi geçersiz: 3-15 karakter, A-Z 0-9 / -"); return; }
+    if (!hostValid(host)) { setMsg(setStatus, false, "Cluster sunucusu geçersiz: 3-63 karakter, harf, rakam, . -"); return; }
+    if (port < 1 || port > 65535) { setMsg(setStatus, false, "Port 1-65535 arası olmalı"); return; }
+    strlcpy(s.callsign, call, sizeof(s.callsign));
+    strlcpy(s.locator, loc, sizeof(s.locator));
+    strlcpy(s.opName, name, sizeof(s.opName));
+    strlcpy(s.opEmail, mail, sizeof(s.opEmail));
+    strlcpy(s.clusterHost, host, sizeof(s.clusterHost));
+    s.clusterPort = (uint16_t)port;
+    strlcpy(s.clusterLogin, login, sizeof(s.clusterLogin));
+    settingsApply(s);                    // NVS + gerekiyorsa cluster yeniden bağlanır
+    lv_textarea_set_text(taOpName, s.opName);   // temizlenmiş hâli göster
+    lv_textarea_set_text(taOpMail, s.opEmail);
+    setMsg(setStatus, true, "Kaydedildi (ad/e-posta açılış ekranında bir sonraki açılışta görünür)");
+}
+
+// ---- Yazılım parlaklığı (örtü) ----
+// Bu kartta arka ışık yalnız AÇ/KAPA (CH422G EXIO2 -> MP3302 DISP/EN; PWM yok).
+// Ayar, en üst sistem katmanına (lv_layer_sys) konan tıklanamaz, yarı saydam
+// siyah bir örtüyle ekranı YAZILIMLA karartır: dokunma alttaki nesnelere geçer,
+// klavye ve ileti kutuları da kararır. Arka ışık kısılmaz, güç tasarrufu YOK.
+static lv_obj_t *s_dim = nullptr;
+
+static void dimApply(int pct) {
+    uint8_t opa = dimOverlayOpa(pct);
+    if (!s_dim) {
+        s_dim = lv_obj_create(lv_layer_sys());
+        lv_obj_remove_style_all(s_dim);
+        lv_obj_set_pos(s_dim, 0, 0);
+        lv_obj_set_size(s_dim, 800, 480);
+        lv_obj_set_style_bg_color(s_dim, lv_color_black(), 0);
+        lv_obj_clear_flag(s_dim, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CLICK_FOCUSABLE |
+                                 LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    }
+    if (opa == 0) {
+        lv_obj_add_flag(s_dim, LV_OBJ_FLAG_HIDDEN);   // %100: örtü çizilmez (ek yük yok)
+    } else {
+        lv_obj_set_style_bg_opa(s_dim, opa, 0);
+        lv_obj_clear_flag(s_dim, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void brShow(uint8_t pct) {
+    pct = dimClampPct(pct);
+    lv_slider_set_value(brSlider, pct, LV_ANIM_OFF);
+    lv_label_set_text_fmt(brValue, "%%%u", (unsigned)pct);
+    dimApply(pct);
+}
+
+static void onBrSlider(lv_event_t *e) {
+    uint8_t v = dimClampPct(lv_slider_get_value(brSlider));
+    lv_label_set_text_fmt(brValue, "%%%u", (unsigned)v);
+    dimApply(v);                                  // sürüklerken canlı
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {   // NVS'e yalnız bırakınca yaz
+        Settings s = settingsGet();
+        if (s.brightPct != v) {
+            s.brightPct = v;
+            settingsApply(s);
+        }
+    }
+}
+
+// ---- Ekran koruyucu: arka ışığı gerçekten KAPATIR (README "Sonraki adımlar" 11) ----
+// Karar lib/dispset ssShouldBeOff (testli). Arka ışık CH422G EXIO2 ile sürülür;
+// CH422G ve GT911 aynı I2C hattında: Wire'a yalnız LVGL görevi dokunur (board.cpp
+// kuralı) ve bu dosyadaki her çağrı o görevde, g_lvglMutex altında çalışır;
+// web yalnız g_screenWakeRequest bayrağını koyar. Bu, I2C erişimlerini sıraya
+// sokan mevcut kilittir (ayrı bir I2C mutex'i yok).
+// İlk dokunuş: dokunmatik okuma geri çağrısı sarmalanır; ekran kapalıyken gelen
+// basma yalnız ekranı açar ve parmak kalkana kadar LVGL'e "bırakıldı" bildirilir
+// (düğmeye yanlışlıkla basılmaz).
+static bool s_scrOff = false;
+static bool s_tpSwallow = false;                  // açan dokunuş bitene kadar yut
+static void (*s_tpReadOrig)(lv_indev_drv_t *, lv_indev_data_t *) = nullptr;
+static uint8_t  s_ssMin = 0;
+static bool     s_ntOn = false;
+static uint16_t s_ntS = SS_DEF_NIGHT_START, s_ntE = SS_DEF_NIGHT_END;
+static lv_obj_t *ssSlider, *ssValue, *ntSwitch, *ntStartDd, *ntEndDd;
+
+static void scrSetOff(bool off) {
+    if (off == s_scrOff) return;
+    // Önce yaz, başarılıysa durumu değiştir: I2C hatasında s_scrOff gerçek
+    // arka ışıkla tutarlı kalır (bir sonraki uiTick'te yeniden denenir).
+    if (!boardSetBacklight(!off)) {
+        static uint32_t lastLog = 0;
+        if (lv_tick_elaps(lastLog) > 10000) {
+            lastLog = lv_tick_get();
+            Serial.printf("[EKRAN] HATA: CH422G yazilamadi, arka isik %s\n", off ? "kapatilamadi" : "acilamadi");
+        }
+        return;
+    }
+    s_scrOff = off;
+    s_scrOffForAn = off;
+    s_scrOffGm = off;
+    g_screenOff = off;
+    Serial.printf("[EKRAN] arka isik %s\n", off ? "KAPATILDI (ekran koruyucu)" : "ACILDI");
+}
+
+static void scrWake() {
+    lv_disp_trig_activity(nullptr);               // dokunulmama süresi sıfırlanır
+    scrSetOff(false);
+}
+
+static void touchReadWrap(lv_indev_drv_t *drv, lv_indev_data_t *data) {
+    s_tpReadOrig(drv, data);
+    if (data->state == LV_INDEV_STATE_PR) {
+        if (s_scrOff) { scrWake(); s_tpSwallow = true; }
+        if (s_tpSwallow) data->state = LV_INDEV_STATE_REL;   // arayüze geçmez
+    } else {
+        s_tpSwallow = false;
+    }
+}
+
+static void scrHookTouch() {
+    for (lv_indev_t *i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i)) {
+        if (i->driver->type == LV_INDEV_TYPE_POINTER && i->driver->read_cb != touchReadWrap) {
+            s_tpReadOrig = i->driver->read_cb;
+            i->driver->read_cb = touchReadWrap;
+        }
+    }
+}
+
+static int localMinOfDay(time_t now) {
+    if (!g_timeSynced) return -1;
+    struct tm l;
+    localtime_r(&now, &l);
+    return l.tm_hour * 60 + l.tm_min;
+}
+
+// uiTick'ten (250 ms) çağrılır
+static void scrTick(time_t now) {
+    if (g_screenWakeRequest) {                   // web: "ekranı şimdi aç"
+        g_screenWakeRequest = false;
+        scrWake();
+    }
+    bool off = ssShouldBeOff(lv_disp_get_inactive_time(nullptr), s_ssMin, s_ntOn, s_ntS, s_ntE, localMinOfDay(now));
+    // Kapalıyken kural artık geçerli değilse (ör. gece aralığı bitti, ayar
+    // kapatıldı) ekran kendiliğinden açılır.
+    if (off != s_scrOff) scrSetOff(off);
+}
+
+static void ssShowValue(uint8_t m) {
+    if (m == 0) lv_label_set_text(ssValue, "Kapalı");
+    else lv_label_set_text_fmt(ssValue, "%u dk", (unsigned)m);
+}
+
+static void ssShowControls(const Settings &s) {
+    s_ssMin = ssClampMin(s.ssMin);
+    s_ntOn = s.ntOn;
+    s_ntS = ssClampMinOfDay(s.ntStart);
+    s_ntE = ssClampMinOfDay(s.ntEnd);
+    lv_slider_set_value(ssSlider, s_ssMin, LV_ANIM_OFF);
+    ssShowValue(s_ssMin);
+    if (s_ntOn) lv_obj_add_state(ntSwitch, LV_STATE_CHECKED); else lv_obj_clear_state(ntSwitch, LV_STATE_CHECKED);
+    lv_dropdown_set_selected(ntStartDd, s_ntS / 30);     // liste 30 dk adımlı
+    lv_dropdown_set_selected(ntEndDd, s_ntE / 30);
+    if (s_ntOn) { lv_obj_clear_state(ntStartDd, LV_STATE_DISABLED); lv_obj_clear_state(ntEndDd, LV_STATE_DISABLED); }
+    else        { lv_obj_add_state(ntStartDd, LV_STATE_DISABLED);   lv_obj_add_state(ntEndDd, LV_STATE_DISABLED); }
+}
+
+static void onSsSlider(lv_event_t *e) {
+    uint8_t v = ssClampMin(lv_slider_get_value(ssSlider));
+    ssShowValue(v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {    // NVS'e yalnız bırakınca yaz
+        Settings s = settingsGet();
+        if (s.ssMin != v) { s.ssMin = v; s_ssMin = v; settingsApply(s); }
+    }
+}
+
+static void onNtChanged(lv_event_t *) {
+    Settings s = settingsGet();
+    s.ntOn = lv_obj_has_state(ntSwitch, LV_STATE_CHECKED);
+    // Yalnız listede seçimi değişen uç yazılır (web'den 30 dk dışı bir değer
+    // girildiyse dokunulmayan uç korunur)
+    uint16_t a = lv_dropdown_get_selected(ntStartDd) * 30, b = lv_dropdown_get_selected(ntEndDd) * 30;
+    if (a != s.ntStart / 30 * 30) s.ntStart = a;
+    if (b != s.ntEnd / 30 * 30) s.ntEnd = b;
+    ssShowControls(s);
+    settingsApply(s);
+}
+
+static lv_obj_t *mkTimeDd(lv_obj_t *p, lv_coord_t x, lv_coord_t y, lv_event_cb_t cb = onNtChanged) {
+    static char opts[48 * 6 + 1];
+    if (!opts[0]) {
+        size_t k = 0;
+        for (int i = 0; i < 48; i++)
+            k += snprintf(opts + k, sizeof(opts) - k, "%02d:%02d%s", i / 2, (i % 2) * 30, i < 47 ? "\n" : "");
+    }
+    lv_obj_t *dd = lv_dropdown_create(p);
+    lv_dropdown_set_options(dd, opts);
+    lv_obj_set_pos(dd, x, y);
+    lv_obj_set_size(dd, 120, 44);
+    lv_obj_set_style_text_font(dd, &font_tr_20, 0);
+    lv_obj_set_style_text_font(lv_dropdown_get_list(dd), &font_tr_20, 0);
+    lv_obj_add_event_cb(dd, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    return dd;
+}
+
+// ---- Pil ölçümü (README "Sonraki adımlar" 10; varsayılan KAPALI) ----
+// Ölçüm src/battery_mon.cpp (IO6, ADC1), hesap lib/battery (testli).
+// Kapalıyken üst çubukta ve AYARLAR'da değer gösterilmez, IO6 okunmaz.
+static bool      s_batOn = false;
+static lv_obj_t *batSwitch, *batInfo;
+
+static const char *batSymbol(int pct, uint8_t st) {
+    if (st == BAT_ST_CHARGING) return LV_SYMBOL_CHARGE;
+    if (pct >= 90) return LV_SYMBOL_BATTERY_FULL;
+    if (pct >= 65) return LV_SYMBOL_BATTERY_3;
+    if (pct >= 40) return LV_SYMBOL_BATTERY_2;
+    if (pct >= 15) return LV_SYMBOL_BATTERY_1;
+    return LV_SYMBOL_BATTERY_EMPTY;
+}
+
+// Üst çubuk parçası (recolor biçiminde, sonda iki boşluk); kapalıyken ""
+static void batHeaderText(char *out, size_t n) {
+    out[0] = 0;
+    if (!s_batOn) return;
+    BatInfo b = batMonGet();
+    if (!b.enabled) return;
+    if (b.status == BAT_ST_ABSENT || b.pct < 0) {
+        snprintf(out, n, "#8B98A5 " LV_SYMBOL_BATTERY_EMPTY " --#  ");
+        return;
+    }
+    const char *col = b.status == BAT_ST_CHARGING ? "4FC3F7"
+                    : b.status == BAT_ST_LOW || b.pct < 15 ? "C62828"
+                    : b.pct < 40 ? "C99A06" : "2E9E44";
+    snprintf(out, n, "#%s %s %d%%#  ", col, batSymbol(b.pct, b.status), b.pct);
+}
+
+static void batShowSettings(bool on) {
+    s_batOn = on;
+    if (on != lv_obj_has_state(batSwitch, LV_STATE_CHECKED)) {
+        if (on) lv_obj_add_state(batSwitch, LV_STATE_CHECKED); else lv_obj_clear_state(batSwitch, LV_STATE_CHECKED);
+    }
+    char b[128];
+    if (!on) {
+        snprintf(b, sizeof(b), "Kapalı: IO6 okunmuyor, üst çubukta gösterilmez.\nÖnce J6'ya bölücüyü bağlayın (README \"Pil gerilimi\").");
+    } else {
+        BatInfo bi = batMonGet();
+        if (!bi.enabled) snprintf(b, sizeof(b), "Ölçülüyor...");
+        else if (bi.status == BAT_ST_ABSENT)
+            snprintf(b, sizeof(b), "Pil: %d.%02d V  ·  %s\n(bölücü x%.2f, IO6)", bi.mv / 1000, (bi.mv % 1000) / 10,
+                     batStatusText((BatStatus)bi.status), (double)BAT_DIV_RATIO);
+        else
+            snprintf(b, sizeof(b), "Pil: %d.%02d V  ·  %%%d  ·  %s\n(bölücü x%.2f, IO6; yaklaşık, yük altında düşük görünür)",
+                     bi.mv / 1000, (bi.mv % 1000) / 10, bi.pct, batStatusText((BatStatus)bi.status), (double)BAT_DIV_RATIO);
+    }
+    if (strcmp(lv_label_get_text(batInfo), b) != 0) lv_label_set_text(batInfo, b);
+}
+
+static void onBatSwitch(lv_event_t *) {
+    Settings s = settingsGet();
+    s.batOn = lv_obj_has_state(batSwitch, LV_STATE_CHECKED);
+    s_batOn = s.batOn;
+    settingsApply(s);
+    batShowSettings(s.batOn);
+}
+
+// ---- Wi-Fi listesi ----
+static void onWifiDelConfirm(lv_event_t *e) {
+    lv_obj_t *mbox = lv_event_get_current_target(e);
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (lv_msgbox_get_active_btn(mbox) == 0 && idx >= 0 && idx < WL_MAX) {   // "Evet"
+        if (wifiStoreRemoveSsid(wlSsidCopy[idx])) setMsg(wlStatus, true, "Ağ silindi");
+    }
+    lv_msgbox_close_async(mbox);
+}
+
+static void onWifiDel(lv_event_t *e) {
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    static const char *btns[] = {"Evet", "Hayır", ""};
+    char txt[80];
+    snprintf(txt, sizeof(txt), "\"%s\" ağı silinsin mi?", wlSsidCopy[idx]);
+    lv_obj_t *mbox = lv_msgbox_create(nullptr, "Kayıtlı ağı sil", txt, btns, false);
+    lv_obj_set_width(mbox, 460);
+    lv_obj_set_style_text_font(mbox, &font_tr_20, 0);
+    lv_obj_set_height(lv_msgbox_get_btns(mbox), 60);
+    lv_obj_add_event_cb(mbox, onWifiDelConfirm, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)idx);
+    lv_obj_center(mbox);
+}
+
+static void onWifiAdd(lv_event_t *) {
+    kbHide();
+    const char *ssid = lv_textarea_get_text(taSsid), *pass = lv_textarea_get_text(taPass);
+    if (!wlValid(ssid, pass)) { setMsg(wlStatus, false, "SSID 1-32 karakter; şifre boş ya da 8-63 karakter"); return; }
+    if (!wifiStoreAdd(ssid, pass)) { setMsg(wlStatus, false, "Kaydedilemedi"); return; }
+    g_wifiRetryNow = true;               // bağlı değilse hemen dene
+    lv_textarea_set_text(taSsid, "");
+    lv_textarea_set_text(taPass, "");
+    setMsg(wlStatus, true, "Ağ kaydedildi (bağlı değilse hemen denenir)");
+}
+
+static void rebuildWifiList() {
+    WlList l;
+    wifiStoreGet(l);
+    String cur = g_wifiState == WS_CONNECTED ? WiFi.SSID() : String();
+    for (int i = 0; i < WL_MAX; i++) {
+        if (i >= l.count) { lv_obj_add_flag(wlRows[i], LV_OBJ_FLAG_HIDDEN); continue; }
+        lv_obj_clear_flag(wlRows[i], LV_OBJ_FLAG_HIDDEN);
+        strlcpy(wlSsidCopy[i], l.e[i].ssid, sizeof(wlSsidCopy[i]));
+        char b[64];
+        snprintf(b, sizeof(b), "%s%s", l.e[i].ssid, cur == l.e[i].ssid ? "  (bağlı)" : "");
+        lv_label_set_text(wlName[i], b);
+        int r = wifiStoreRssiOf(l.e[i].ssid);
+        if (r == WL_RSSI_NONE) snprintf(b, sizeof(b), "görülmedi");
+        else snprintf(b, sizeof(b), "%d dBm", r);
+        lv_label_set_text(wlRssi[i], b);
+    }
+    if (l.count == 0) setMsg(wlStatus, false, "Kayıtlı ağ yok (config.h ağı ya da portal kullanılır)");
+}
+
+// ---- Web paneli şifresi ----
+static void onWebPass(lv_event_t *) {
+    kbHide();
+    const char *p = lv_textarea_get_text(taWebPass);
+    size_t n = strlen(p);
+    Settings s = settingsGet();
+    if (n < 4 || n >= sizeof(s.webPass)) { setMsg(webInfo, false, "Şifre 4-32 karakter olmalı"); return; }
+    if (!asciiPrintable(p)) { setMsg(webInfo, false, "Şifre yalnız ASCII olmalı (Türkçe harf olmaz)"); return; }
+    strlcpy(s.webPass, p, sizeof(s.webPass));
+    settingsApply(s);
+    lv_textarea_set_text(taWebPass, "");
+    setMsg(webInfo, true, "Web şifresi değiştirildi");
+}
+
+static void onPortalBtn(lv_event_t *)  { g_portalRequested = true; }
+static void onReconnBtn(lv_event_t *)  { g_clusterReconnectRequested = true; }
+
+static void onRestartConfirm(lv_event_t *e) {
+    lv_obj_t *mbox = lv_event_get_current_target(e);
+    uint16_t id = lv_msgbox_get_active_btn(mbox);
+    if (id == 0) {                       // "Evet"
+        Serial.println("[UI] Yeniden baslatiliyor (kullanici onayi)");
+        Serial.flush();
+        WiFi.disconnect(true);           // modeme deauth: PMF'li modem yeniden bağlanmayı reddetmesin
+        delay(300);
+        ESP.restart();
+    }
+    lv_msgbox_close_async(mbox);
+}
+
+static void onRestartBtn(lv_event_t *) {
+    static const char *btns[] = {"Evet", "Hayır", ""};
+    lv_obj_t *mbox = lv_msgbox_create(nullptr, "Yeniden başlat",
+                                      "Kart yeniden başlatılsın mı?\nAyarlar korunur.", btns, false);
+    lv_obj_set_width(mbox, 420);
+    lv_obj_set_style_text_font(mbox, &font_tr_20, 0);
+    lv_obj_set_height(lv_msgbox_get_btns(mbox), 60);
+    lv_obj_add_event_cb(mbox, onRestartConfirm, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_center(mbox);
+}
+
+static lv_obj_t *mkSection(lv_obj_t *tab, lv_coord_t y, lv_coord_t h, const char *title) {
+    lv_obj_t *p = mkPanel(tab, 0, y, 770, h);
+    lv_obj_t *t = mkLabel(p, &font_tr_20, COL_ACCENT, title);
+    lv_obj_set_pos(t, 0, 0);
+    return p;
+}
+
+// AYARLAR yerleşimi (sekme içeriği 770 px genişlik, bölümler arası 8 px):
+//   İstasyon ve operatör  y    0, h 304  (çağrı+lokatör / ad+e-posta / cluster + Kaydet)
+//   Ekran parlaklığı      y  312, h 100
+//   Ekran koruyucu        y  420, h 156  (süre kaydırıcısı + gece aralığı)
+//   Pil ölçümü            y  584, h 100
+//   Otomatik gezinme      y  692, h 100
+//   Gray line haritası    y  800, h 100
+//   (buildExtSettings: uydu, APRS, bildirim bölümleri; y sırayla artar)
+//   Kayıtlı Wi-Fi ağları, Web paneli, Durum (en altta)
+#define SET_GAP 8
+
+// ---- Harita / uydu / APRS / bildirim ayarları (2026-12-06) ----
+static lv_obj_t *gmSlider, *gmValue;
+
+static void onGmSlider(lv_event_t *e) {
+    uint8_t v = gmClampMin(lv_slider_get_value(gmSlider));
+    lv_label_set_text_fmt(gmValue, "%u dk", (unsigned)v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {   // NVS'e yalnız bırakınca yaz
+        Settings s = settingsGet();
+        if (s.gmMin != v) { s.gmMin = v; s_gmMin = v; settingsApply(s); gmShowInfo(); }
+    }
+}
+
+// ---- Uydu geçişleri ----
+static lv_obj_t *satGrpCb[SG_COUNT], *satElSlider, *satElValue, *satRmSlider, *satRmValue;
+
+static void onSatGrp(lv_event_t *e) {
+    int g = (int)(intptr_t)lv_event_get_user_data(e);
+    Settings s = settingsGet();
+    if (lv_obj_has_state(satGrpCb[g], LV_STATE_CHECKED)) s.satGrp |= (1u << g);
+    else s.satGrp &= ~(1u << g);
+    settingsApply(s);
+}
+
+static void onSatSlider(lv_event_t *e) {
+    bool el = lv_event_get_target(e) == satElSlider;
+    int v = el ? spClampEl(lv_slider_get_value(satElSlider)) : spClampRemMin(lv_slider_get_value(satRmSlider));
+    if (el) lv_label_set_text_fmt(satElValue, "%d°", v);
+    else    lv_label_set_text_fmt(satRmValue, "%d dk", v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {   // NVS'e yalnız bırakınca yaz
+        Settings s = settingsGet();
+        if (el) s.satEl = (uint8_t)v; else s.satRmin = (uint8_t)v;
+        settingsApply(s);
+    }
+}
+
+static lv_obj_t *mkCheck(lv_obj_t *p, lv_coord_t x, lv_coord_t y, const char *txt, lv_event_cb_t cb, void *ud) {
+    lv_obj_t *c = lv_checkbox_create(p);
+    lv_checkbox_set_text(c, txt);
+    lv_obj_set_style_text_font(c, &font_tr_16, 0);
+    lv_obj_set_style_text_color(c, COL_TEXT, 0);
+    lv_obj_set_pos(c, x, y);
+    lv_obj_add_event_cb(c, cb, LV_EVENT_VALUE_CHANGED, ud);
+    return c;
+}
+
+static lv_obj_t *mkSlider(lv_obj_t *p, lv_coord_t x, lv_coord_t y, lv_coord_t w, int lo, int hi, lv_event_cb_t cb) {
+    lv_obj_t *s = lv_slider_create(p);
+    lv_slider_set_range(s, lo, hi);
+    lv_obj_set_pos(s, x, y);
+    lv_obj_set_size(s, w, 16);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_RELEASED, nullptr);
+    return s;
+}
+
+static void setChecked(lv_obj_t *o, bool on) {
+    if (on) lv_obj_add_state(o, LV_STATE_CHECKED); else lv_obj_clear_state(o, LV_STATE_CHECKED);
+}
+
+// ---- APRS-IS ----
+static lv_obj_t *aprsSwitch, *aprsSl[4], *aprsSlVal[4], *aprsMovCb, *aprsXsCb;
+
+static void aprsShowVal(int i, int v) {
+    if (i == 1 && v == 0) lv_label_set_text(aprsSlVal[i], "Kapalı");
+    else lv_label_set_text_fmt(aprsSlVal[i], i < 2 ? "%d km" : "%d dk", v);
+}
+
+static void onAprsSwitch(lv_event_t *) {
+    Settings s = settingsGet();
+    s.aprsOn = lv_obj_has_state(aprsSwitch, LV_STATE_CHECKED);
+    settingsApply(s);                    // görev 1 sn içinde bağlanır / kapatır
+}
+
+static void onAprsSlider(lv_event_t *e) {
+    lv_obj_t *t = lv_event_get_target(e);
+    int i = 0;
+    while (i < 4 && aprsSl[i] != t) i++;
+    if (i == 4) return;
+    int v = lv_slider_get_value(t);
+    v = i == 0 ? aprsClampRad(v) : i == 1 ? aprsClampAl(v) : i == 2 ? aprsClampCd(v) : aprsClampAge(v);
+    aprsShowVal(i, v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) {   // NVS'e yalnız bırakınca yaz
+        Settings s = settingsGet();
+        if (i == 0) s.aprsRad = v; else if (i == 1) s.aprsAl = v; else if (i == 2) s.aprsCd = v; else s.aprsAge = v;
+        settingsApply(s);
+    }
+}
+
+static void onAprsCheck(lv_event_t *) {
+    Settings s = settingsGet();
+    s.aprsMov = lv_obj_has_state(aprsMovCb, LV_STATE_CHECKED);
+    s.aprsXs = lv_obj_has_state(aprsXsCb, LV_STATE_CHECKED);
+    settingsApply(s);
+}
+
+// ---- Bildirimler ----
+static lv_obj_t *nfQSwitch, *nfQSDd, *nfQEDd, *nfBlinkCb;
+
+static void onNfChanged(lv_event_t *) {
+    Settings s = settingsGet();
+    s.nfQOn = lv_obj_has_state(nfQSwitch, LV_STATE_CHECKED);
+    // Yalnız listede seçimi değişen uç yazılır (web'den 30 dk dışı değer korunur)
+    uint16_t a = lv_dropdown_get_selected(nfQSDd) * 30, b = lv_dropdown_get_selected(nfQEDd) * 30;
+    if (a != s.nfQS / 30 * 30) s.nfQS = a;
+    if (b != s.nfQE / 30 * 30) s.nfQE = b;
+    s.nfBlink = lv_obj_has_state(nfBlinkCb, LV_STATE_CHECKED);
+    settingsApply(s);
+}
+
+static void onNfTest(lv_event_t *) {
+    // Sessiz aralıktaysa yalnız listeye düşer (şerit çıkmaz): kural gereği
+    notifyPost(NF_SYS, "Deneme bildirimi (AYARLAR)");
+}
+
+static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
+    // --- Uydu geçişleri ---
+    lv_obj_t *p = mkSection(tab, y, 150, "Uydu geçişleri (UYDU)");
+    for (int g = 0; g < SG_COUNT; g++)
+        satGrpCb[g] = mkCheck(p, g * 150, 32, SAT_GROUP_NAMES[g], onSatGrp, (void *)(intptr_t)g);
+    lv_obj_t *l = mkLabel(p, &font_tr_16, COL_DIM, "En düşük tepe:");
+    lv_obj_set_pos(l, 0, 74);
+    satElSlider = mkSlider(p, 150, 76, 470, SP_EL_MIN, SP_EL_MAX, onSatSlider);
+    satElValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(satElValue, 660, 70);
+    l = mkLabel(p, &font_tr_16, COL_DIM, "Hatırlatma:");
+    lv_obj_set_pos(l, 0, 108);
+    satRmSlider = mkSlider(p, 150, 110, 470, SP_REM_MIN, SP_REM_MAX, onSatSlider);
+    satRmValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(satRmValue, 660, 104);
+    lv_obj_t *h = mkLabel(p, &font_tr_16, COL_DIM, "uydu başına: web paneli; hatırlatma: UYDU'da satıra dokun");
+    lv_obj_set_pos(h, 250, 2);
+    y += 150 + SET_GAP;
+
+    // --- APRS-IS (yalnız dinleme) ---
+    p = mkSection(tab, y, 270, "APRS-IS (yalnız dinleme)");
+    aprsSwitch = lv_switch_create(p);
+    lv_obj_set_pos(aprsSwitch, 0, 32);
+    lv_obj_set_size(aprsSwitch, 80, 40);
+    lv_obj_add_event_cb(aprsSwitch, onAprsSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+    l = mkLabel(p, &font_tr_16, COL_DIM, APRSIS_HOST ":14580, pass -1 (doğrulanmamış giriş).\nPaket GÖNDERİLMEZ; izleme listesi web panelinde.");
+    lv_obj_set_pos(l, 92, 32);
+    static const char *names[4] = {"Filtre yarıçapı:", "Yaklaşma alarmı:", "Tekrar alarm:", "Listeden düşme:"};
+    static const int lo[4] = {APRS_RAD_MIN, 0, APRS_CD_MIN, APRS_AGE_MIN}, hi[4] = {APRS_RAD_MAX, APRS_AL_MAX, APRS_CD_MAX, APRS_AGE_MAX};
+    for (int i = 0; i < 4; i++) {
+        l = mkLabel(p, &font_tr_16, COL_DIM, names[i]);
+        lv_obj_set_pos(l, 0, 86 + i * 34);
+        aprsSl[i] = mkSlider(p, 150, 88 + i * 34, 470, lo[i], hi[i], onAprsSlider);
+        aprsSlVal[i] = mkLabel(p, &font_tr_20, COL_TEXT, "");
+        lv_obj_set_pos(aprsSlVal[i], 640, 82 + i * 34);
+    }
+    aprsMovCb = mkCheck(p, 0, 224, "Alarm yalnız hareket edenler", onAprsCheck, nullptr);
+    aprsXsCb  = mkCheck(p, 330, 224, "Kendi çağrımı hariç tut", onAprsCheck, nullptr);
+    y += 270 + SET_GAP;
+
+    // --- Bildirimler ---
+    p = mkSection(tab, y, 150, "Bildirimler (uydu hatırlatması, APRS alarmı)");
+    nfQSwitch = lv_switch_create(p);
+    lv_obj_set_pos(nfQSwitch, 0, 34);
+    lv_obj_set_size(nfQSwitch, 80, 40);
+    lv_obj_add_event_cb(nfQSwitch, onNfChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+    l = mkLabel(p, &font_tr_16, COL_DIM, "Gece sessiz (" LOCAL_TZ_SHORT "):");
+    lv_obj_set_pos(l, 92, 44);
+    nfQSDd = mkTimeDd(p, 250, 32, onNfChanged);
+    l = mkLabel(p, &font_tr_20, COL_DIM, "-");
+    lv_obj_set_pos(l, 378, 42);
+    nfQEDd = mkTimeDd(p, 394, 32, onNfChanged);
+    l = mkLabel(p, &font_tr_16, COL_DIM, "sessizde: yalnız web\nlistesi, ekran uyanmaz");
+    lv_obj_set_pos(l, 530, 34);
+    nfBlinkCb = mkCheck(p, 0, 96, "Şerit yanıp sönsün", onNfChanged, nullptr);
+    mkBtn(p, 330, 88, 260, 40, LV_SYMBOL_BELL "  Deneme bildirimi", onNfTest, lv_color_hex(0x37474F));
+    y += 150 + SET_GAP;
+    return y;
+}
+
+static void extShowControls(const Settings &s) {
+    s_gmMin = gmClampMin(s.gmMin);
+    lv_slider_set_value(gmSlider, s_gmMin, LV_ANIM_OFF);
+    lv_label_set_text_fmt(gmValue, "%u dk", (unsigned)s_gmMin);
+    for (int g = 0; g < SG_COUNT; g++) setChecked(satGrpCb[g], s.satGrp & (1u << g));
+    lv_slider_set_value(satElSlider, s.satEl, LV_ANIM_OFF);
+    lv_label_set_text_fmt(satElValue, "%u°", (unsigned)s.satEl);
+    lv_slider_set_value(satRmSlider, s.satRmin, LV_ANIM_OFF);
+    lv_label_set_text_fmt(satRmValue, "%u dk", (unsigned)s.satRmin);
+    setChecked(aprsSwitch, s.aprsOn);
+    const int av[4] = {s.aprsRad, s.aprsAl, s.aprsCd, s.aprsAge};
+    for (int i = 0; i < 4; i++) {
+        lv_slider_set_value(aprsSl[i], av[i], LV_ANIM_OFF);
+        aprsShowVal(i, av[i]);
+    }
+    setChecked(aprsMovCb, s.aprsMov);
+    setChecked(aprsXsCb, s.aprsXs);
+    setChecked(nfQSwitch, s.nfQOn);
+    lv_dropdown_set_selected(nfQSDd, s.nfQS / 30);
+    lv_dropdown_set_selected(nfQEDd, s.nfQE / 30);
+    if (s.nfQOn) { lv_obj_clear_state(nfQSDd, LV_STATE_DISABLED); lv_obj_clear_state(nfQEDd, LV_STATE_DISABLED); }
+    else         { lv_obj_add_state(nfQSDd, LV_STATE_DISABLED);   lv_obj_add_state(nfQEDd, LV_STATE_DISABLED); }
+    setChecked(nfBlinkCb, s.nfBlink);
+}
+static void buildSettingsTab(lv_obj_t *tab) {
+    setTab = tab;
+    lv_obj_set_scroll_dir(tab, LV_DIR_VER);
+    lv_obj_set_style_pad_all(tab, 6, 0);
+    lv_coord_t y = 0;
+
+    // --- İstasyon, operatör ve DX cluster (tek grup, tek Kaydet) ---
+    // Panel iç alanı 754 x 288. Satır = başlık 20 + kutu 44 = 64, satır arası 68.
+    //   y  28: Çağrı işareti | Lokatör
+    //   y  96: Ad Soyad      | E-posta          (çağrı işaretinin hemen altı)
+    //   y 164: Cluster girişi | Cluster sunucusu | Port | [Kaydet]
+    //   y 234: durum/uyarı satırı (en çok 3 satır x 18 px -> 288)
+    lv_obj_t *p = mkSection(tab, y, 304, "İstasyon ve operatör");
+    taCall   = mkTa(p, 0,   28, 170, "Çağrı işareti", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
+    taLoc    = mkTa(p, 180, 28, 120, "Lokatör", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_textarea_set_accepted_chars(taCall, TRKB_ACCEPT_CALL);   // Türkçe harf girilemez
+    lv_textarea_set_accepted_chars(taLoc, TRKB_ACCEPT_LOC);
+    lv_obj_t *callHint = mkLabel(p, &font_tr_16, COL_DIM, "Çağrı ve lokatör: yalnız A-Z 0-9 /\nAd soyadda Türkçe harf kullanılabilir.");
+    lv_obj_set_pos(callHint, 316, 50);
+    taOpName = mkTa(p, 0,   96, 360, "Ad Soyad (açılış ekranı)", OP_NAME_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taOpMail = mkTa(p, 370, 96, 384, "E-posta (açılış ekranı)", OP_EMAIL_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taLogin  = mkTa(p, 0,   164, 170, "Cluster girişi", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
+    taHost   = mkTa(p, 180, 164, 300, "Cluster sunucusu", 63, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taPort   = mkTa(p, 490, 164, 100, "Port", 5, LV_KEYBOARD_MODE_NUMBER);
+    lv_textarea_set_accepted_chars(taLogin, TRKB_ACCEPT_CALL);
+    lv_textarea_set_accepted_chars(taHost, TRKB_ACCEPT_HOST);
+    lv_textarea_set_accepted_chars(taPort, "0123456789");
+    mkBtn(p, 604, 184, 150, 44, LV_SYMBOL_SAVE "  Kaydet", onSaveSettings, lv_color_hex(0x1565C0));
+    setStatus = mkLabel(p, &font_tr_16, COL_DIM,
+        "Ad/e-posta açılış ekranında bir sonraki açılışta görünür. Cluster değişirse yeniden bağlanır.");
+    lv_label_set_long_mode(setStatus, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(setStatus, 754);
+    lv_obj_set_pos(setStatus, 0, 234);
+    y += 304 + SET_GAP;
+
+    // --- Ekran parlaklığı (yazılım karartması; PWM yok) ---
+    p = mkSection(tab, y, 100, "Ekran parlaklığı");
+    lv_obj_t *brHint = mkLabel(p, &font_tr_16, COL_DIM, "yazılımla karartma: arka ışık kısılmaz, güç tasarrufu yok");
+    lv_obj_set_pos(brHint, 200, 3);
+    lv_obj_t *brl = mkLabel(p, &font_tr_16, COL_DIM, "Işık:");
+    lv_obj_set_pos(brl, 0, 50);
+    brSlider = lv_slider_create(p);
+    lv_slider_set_range(brSlider, DIM_MIN_PCT, DIM_MAX_PCT);
+    lv_obj_set_pos(brSlider, 60, 52);
+    lv_obj_set_size(brSlider, 560, 16);
+    lv_obj_add_event_cb(brSlider, onBrSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_add_event_cb(brSlider, onBrSlider, LV_EVENT_RELEASED, nullptr);
+    brValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(brValue, 660, 46);
+    y += 100 + SET_GAP;
+
+    // --- Ekran koruyucu (arka ışığı gerçekten kapatır) ---
+    // Panel iç alanı 754 x 140: süre kaydırıcısı y 46, gece satırı y 92..136
+    p = mkSection(tab, y, 156, "Ekran koruyucu (arka ışığı kapatır)");
+    lv_obj_t *ssHint = mkLabel(p, &font_tr_16, COL_DIM, "ilk dokunuş yalnız ekranı açar · veri çekimi sürer");
+    lv_obj_set_pos(ssHint, 0, 24);          // başlığın altında (başlıkla çakışmasın)
+    lv_obj_t *ssl = mkLabel(p, &font_tr_16, COL_DIM, "Dokunulmazsa:");
+    lv_obj_set_pos(ssl, 0, 46);
+    ssSlider = lv_slider_create(p);
+    lv_slider_set_range(ssSlider, 0, SS_MAX_MIN);
+    lv_obj_set_pos(ssSlider, 130, 48);
+    lv_obj_set_size(ssSlider, 490, 16);
+    lv_obj_add_event_cb(ssSlider, onSsSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_add_event_cb(ssSlider, onSsSlider, LV_EVENT_RELEASED, nullptr);
+    ssValue = mkLabel(p, &font_tr_20, COL_TEXT, "Kapalı");
+    lv_obj_set_pos(ssValue, 660, 42);
+    ntSwitch = lv_switch_create(p);
+    lv_obj_set_pos(ntSwitch, 0, 94);
+    lv_obj_set_size(ntSwitch, 80, 40);
+    lv_obj_add_event_cb(ntSwitch, onNtChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_t *ntl = mkLabel(p, &font_tr_16, COL_DIM, "Gece kapat (" LOCAL_TZ_SHORT "):");
+    lv_obj_set_pos(ntl, 92, 104);
+    ntStartDd = mkTimeDd(p, 250, 92);
+    lv_obj_t *ntDash = mkLabel(p, &font_tr_20, COL_DIM, "-");
+    lv_obj_set_pos(ntDash, 378, 102);
+    ntEndDd = mkTimeDd(p, 394, 92);
+    // 530 + 224 = 754 (iç alan sınırı); gerekirse satır kaydırılır
+    lv_obj_t *ntHint = mkLabel(p, &font_tr_16, COL_DIM, "dokununca 1 dk açılır,\nbitince kendisi açılır");
+    lv_label_set_long_mode(ntHint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(ntHint, 754 - 530);
+    lv_obj_set_pos(ntHint, 530, 94);
+    y += 156 + SET_GAP;
+
+    // --- Pil ölçümü (varsayılan kapalı; J6/IO6'ya dış bölücü gerekir) ---
+    p = mkSection(tab, y, 100, "Pil ölçümü (J6 / IO6, dış bölücü gerekir)");
+    batSwitch = lv_switch_create(p);
+    lv_obj_set_pos(batSwitch, 0, 40);
+    lv_obj_set_size(batSwitch, 80, 40);
+    lv_obj_add_event_cb(batSwitch, onBatSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+    batInfo = mkLabel(p, &font_tr_16, COL_TEXT, "");
+    lv_label_set_long_mode(batInfo, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(batInfo, 660, 40);
+    lv_obj_set_pos(batInfo, 92, 40);
+    y += 100 + SET_GAP;
+
+    // --- Otomatik gezinme ---
+    p = mkSection(tab, y, 100, "Sekmeler arası otomatik gezinme");
+    anSwitch = lv_switch_create(p);
+    lv_obj_set_pos(anSwitch, 0, 40);
+    lv_obj_set_size(anSwitch, 80, 40);
+    lv_obj_add_event_cb(anSwitch, onAnSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_t *al = mkLabel(p, &font_tr_16, COL_DIM, "SAAT > YAYILIM > DX >\nBANT > UYDU > APRS");
+    lv_obj_set_pos(al, 92, 38);
+    anSliderLbl = mkLabel(p, &font_tr_16, COL_DIM, "Süre:");
+    lv_obj_set_pos(anSliderLbl, 330, 50);
+    anSlider = lv_slider_create(p);
+    lv_slider_set_range(anSlider, AN_MIN_SEC, AN_MAX_SEC);
+    lv_obj_set_pos(anSlider, 380, 52);
+    lv_obj_set_size(anSlider, 260, 16);
+    lv_obj_add_event_cb(anSlider, onAnSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_add_event_cb(anSlider, onAnSlider, LV_EVENT_RELEASED, nullptr);
+    anValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(anValue, 660, 46);
+    lv_obj_t *anHint = mkLabel(p, &font_tr_16, COL_DIM, "");
+    lv_obj_set_pos(anHint, 92, 0);
+    lv_obj_add_flag(anHint, LV_OBJ_FLAG_HIDDEN);
+
+    y += 100 + SET_GAP;
+
+    // --- Gray line haritası (YAYILIM) ---
+    p = mkSection(tab, y, 100, "Gray line haritası (YAYILIM)");
+    lv_obj_t *gml = mkLabel(p, &font_tr_16, COL_DIM, "Yenileme:");
+    lv_obj_set_pos(gml, 0, 50);
+    gmSlider = lv_slider_create(p);
+    lv_slider_set_range(gmSlider, GM_MIN_MIN, GM_MAX_MIN);
+    lv_obj_set_pos(gmSlider, 130, 52);
+    lv_obj_set_size(gmSlider, 490, 16);
+    lv_obj_add_event_cb(gmSlider, onGmSlider, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_add_event_cb(gmSlider, onGmSlider, LV_EVENT_RELEASED, nullptr);
+    gmValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(gmValue, 660, 46);
+    lv_obj_t *gmh = mkLabel(p, &font_tr_16, COL_DIM, "yalnız sekme açıkken ve ekran açıkken çizilir");
+    lv_obj_set_pos(gmh, 0, 26);
+    y += 100 + SET_GAP;
+
+    y = buildExtSettings(tab, y);        // uydu, APRS, bildirim bölümleri
+
+    // --- Kayıtlı Wi-Fi ağları ---
+    wlPanel = mkSection(tab, y, 330, "Kayıtlı Wi-Fi ağları (en çok 5)");
+    for (int i = 0; i < WL_MAX; i++) {
+        wlRows[i] = lv_obj_create(wlPanel);
+        lv_obj_remove_style_all(wlRows[i]);
+        lv_obj_set_pos(wlRows[i], 0, 30 + i * 42);
+        lv_obj_set_size(wlRows[i], 750, 40);
+        lv_obj_clear_flag(wlRows[i], LV_OBJ_FLAG_SCROLLABLE);
+        wlName[i] = mkLabel(wlRows[i], &font_tr_20, COL_TEXT, "");
+        lv_label_set_long_mode(wlName[i], LV_LABEL_LONG_DOT);
+        lv_obj_set_width(wlName[i], 420);
+        lv_obj_set_pos(wlName[i], 4, 8);
+        wlRssi[i] = mkLabel(wlRows[i], &font_tr_16, COL_DIM, "");
+        lv_obj_set_pos(wlRssi[i], 440, 10);
+        mkBtn(wlRows[i], 620, 2, 120, 36, LV_SYMBOL_TRASH " Sil", onWifiDel, lv_color_hex(0x8E2424), (void *)(intptr_t)i);
+        lv_obj_add_flag(wlRows[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    taSsid = mkTa(wlPanel, 0, 240, 260, "Yeni ağ SSID", WL_SSID_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taPass = mkTa(wlPanel, 270, 240, 260, "Şifre", WL_PASS_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_textarea_set_password_mode(taPass, true);
+    mkBtn(wlPanel, 540, 260, 210, 44, LV_SYMBOL_PLUS "  Ağ ekle", onWifiAdd, lv_color_hex(0x1565C0));
+    wlStatus = mkLabel(wlPanel, &font_tr_16, COL_DIM, "Açılışta taranır, kayıtlılardan sinyali en güçlü olana bağlanılır.");
+    lv_obj_set_pos(wlStatus, 0, 308);
+    y += 330 + SET_GAP;
+
+    // --- Web paneli ---
+    p = mkSection(tab, y, 130, "Web paneli");
+    webInfo = mkLabel(p, &font_tr_16, COL_DIM, "");
+    lv_obj_set_pos(webInfo, 0, 28);
+    taWebPass = mkTa(p, 0, 50, 260, nullptr, 32, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_textarea_set_placeholder_text(taWebPass, "yeni web şifresi");
+    lv_textarea_set_password_mode(taWebPass, true);
+    mkBtn(p, 270, 50, 260, 44, LV_SYMBOL_EDIT "  Şifreyi değiştir", onWebPass, lv_color_hex(0x37474F));
+    y += 130 + SET_GAP;
+
+    // --- Durum + düğmeler ---
+    p = mkSection(tab, y, 330, "Durum");
+    setInfo = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_label_set_long_mode(setInfo, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(setInfo, 440);
+    lv_obj_set_pos(setInfo, 0, 30);
+    mkBtn(p, 460, 30, 290, 64,  LV_SYMBOL_WIFI "  Kurulum portalı",   onPortalBtn,  lv_color_hex(0x1565C0));
+    mkBtn(p, 460, 104, 290, 64, LV_SYMBOL_REFRESH "  Cluster yeniden", onReconnBtn, lv_color_hex(0x2E7D32));
+    mkBtn(p, 460, 178, 290, 64, LV_SYMBOL_POWER "  Yeniden başlat",   onRestartBtn, lv_color_hex(0x6D4C41));
+    lv_obj_t *hint = mkLabel(p, &font_tr_16, COL_DIM,
+        "Portal: telefonla '" PORTAL_AP_NAME "'\nağına bağlanın, 192.168.4.1 adresini açın.");
+    lv_obj_set_pos(hint, 460, 252);
+}
+
+static void updateSettings() {
+    Settings s = settingsGet();
+    char ipBuf[16];
+    getIpStr(ipBuf, sizeof(ipBuf));
+
+    static const char *wsTxt[] = {"Bağlanıyor", "Bağlı", "PORTAL AÇIK", "Bağlanamadı"};
+    static const char *csTxt[] = {"Boşta", "Bağlanıyor", "Giriş", "Çevrimiçi", "Hata / bekliyor",
+                                  "LOGIN? (giriş doğrulanamadı)"};
+    char buf[448];
+    snprintf(buf, sizeof(buf),
+             "Çağrı işareti: %s\n"
+             "Lokatör: %s\n"
+             "Cluster: %s:%u\n"
+             "Cluster girişi: %s\n"
+             "Cluster durumu: %s\n\n"
+             "Wi-Fi: %s\n"
+             "SSID: %s\n"
+             "IP: %s  RSSI: %d dBm\n"
+             "Boş RAM: %u KB  PSRAM: %u KB",
+             s.callsign, s.locator, s.clusterHost, s.clusterPort, s.clusterLogin,
+             csTxt[g_clusterState < 6 ? g_clusterState : 0],
+             wsTxt[g_wifiState & 3],
+             g_wifiState == WS_PORTAL ? PORTAL_AP_NAME : WiFi.SSID().c_str(),
+             ipBuf, (int)WiFi.RSSI(),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    lv_label_set_text(setInfo, buf);
+
+    if (g_wifiState == WS_CONNECTED)
+        snprintf(buf, sizeof(buf), "Adres: http://%s/   http://%s.local/   (ayar şifresi kullanıcı: admin)", ipBuf, WEB_HOSTNAME);
+    else
+        snprintf(buf, sizeof(buf), "Wi-Fi bağlanınca: http://<IP>/  http://%s.local/", WEB_HOSTNAME);
+    if (strcmp(lv_label_get_text(webInfo), buf) != 0 &&
+        lv_obj_get_style_text_color(webInfo, 0).full == COL_DIM.full)
+        lv_label_set_text(webInfo, buf);
+
+    // Başlık: çağrı (28 px) + lokatör (20 px, taban çizgisi hizalı)
+    hdrSetCallLoc(s.callsign, s.locator);
+
+    const char *wcol = g_wifiState == WS_CONNECTED ? "2E9E44" : (g_wifiState == WS_PORTAL ? "C99A06" : "C62828");
+    const char *ccol = g_clusterState == CL_ONLINE ? "2E9E44" : (g_clusterState == CL_ERROR ? "C62828" : "C99A06");
+    const char *ctxt = g_clusterState == CL_LOGIN_UNCONFIRMED ? "DXC LOGIN?" : "DXC";
+    char bat[48] = "";
+    batHeaderText(bat, sizeof(bat));     // pil ölçümü kapalıyken boş
+    snprintf(buf, sizeof(buf), "%s#%s " LV_SYMBOL_WIFI "#  #%s %s#", bat, wcol, ccol, ctxt);
+    if (g_wifiState == WS_PORTAL) snprintf(buf, sizeof(buf), "%s#C99A06 Portal#  #%s %s#", bat, ccol, ctxt);
+    if (strcmp(lv_label_get_text(hdrStatus), buf) != 0) lv_label_set_text(hdrStatus, buf);
+    batShowSettings(s.batOn);
+}
+
+// ---------------------------------------------------------------------
+//  Bildirim şeridi (README 19): üst katmanda, başlık çubuğunun üstünde.
+//  Yeni "sessiz olmayan" bildirim gelince ekranı uyandırır, şerit 30 sn
+//  görünür (dokununca kapanır); nfBlink açıksa çerçeve 10 sn yanıp söner.
+//  Gece sessiz aralığındaki bildirimler (quiet) yalnız web listesine düşer.
+// ---------------------------------------------------------------------
+#define NF_SHOW_MS  30000
+#define NF_BLINK_MS 10000
+static lv_obj_t *nfBar = nullptr, *nfText;
+static uint32_t  s_nfSeenId = 0, s_nfShownAt = 0, s_nfVerSeen = 0;
+static bool      s_nfBlinkOn = true;
+
+static void nfHide() {
+    if (nfBar) lv_obj_add_flag(nfBar, LV_OBJ_FLAG_HIDDEN);
+    s_nfShownAt = 0;
+}
+static void onNfBar(lv_event_t *) { nfHide(); }
+
+static void nfBuild() {
+    nfBar = lv_obj_create(lv_layer_top());
+    lv_obj_set_pos(nfBar, 0, 0);
+    lv_obj_set_size(nfBar, 800, 56);
+    lv_obj_set_style_radius(nfBar, 0, 0);
+    lv_obj_set_style_bg_color(nfBar, lv_color_hex(0x0D47A1), 0);
+    lv_obj_set_style_bg_opa(nfBar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(nfBar, 4, 0);
+    lv_obj_set_style_border_color(nfBar, COL_FAIR, 0);
+    lv_obj_set_style_pad_hor(nfBar, 12, 0);
+    lv_obj_set_style_pad_ver(nfBar, 0, 0);
+    lv_obj_clear_flag(nfBar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(nfBar, onNfBar, LV_EVENT_CLICKED, nullptr);
+    nfText = mkLabel(nfBar, &font_tr_20, COL_TEXT, "");
+    lv_label_set_long_mode(nfText, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(nfText, 770);
+    lv_obj_align(nfText, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_add_flag(nfBar, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void nfTick() {
+    if (!nfBar) return;
+    if (g_notifyVersion != s_nfVerSeen) {
+        s_nfVerSeen = g_notifyVersion;
+        static NfItem it;                 // ~112 B, LVGL görev yığınında değil
+        NfItem last;
+        int more = 0;
+        bool any = false;
+        while (notifyNextLoud(s_nfSeenId, &it)) {   // en yeniye kadar ilerle
+            s_nfSeenId = it.id;
+            if (any) more++;
+            last = it;
+            any = true;
+        }
+        if (any) {
+            const char *sym = last.kind == NF_SAT ? LV_SYMBOL_GPS : last.kind == NF_APRS ? LV_SYMBOL_BELL : LV_SYMBOL_WARNING;
+            char b[NF_TEXT + 32];
+            if (more) snprintf(b, sizeof(b), "%s  %s  (+%d)", sym, last.text, more);
+            else      snprintf(b, sizeof(b), "%s  %s", sym, last.text);
+            lv_label_set_text(nfText, b);
+            lv_obj_clear_flag(nfBar, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(nfBar);
+            s_nfShownAt = lv_tick_get() | 1;
+            s_nfBlinkOn = settingsGet().nfBlink;
+            scrWake();                    // ekran kapalıysa aç (dokunma süresi de sıfırlanır)
+        }
+    }
+    if (!s_nfShownAt) return;
+    uint32_t el = lv_tick_elaps(s_nfShownAt);
+    if (el > NF_SHOW_MS) { nfHide(); return; }
+    bool on = !s_nfBlinkOn || el > NF_BLINK_MS || (el / 500) % 2 == 0;
+    lv_obj_set_style_border_opa(nfBar, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+}
+
+// ---------------------------------------------------------------------
+//  Periyodik güncelleme (LVGL görevinde çalışır)
+// ---------------------------------------------------------------------
+static void uiTick(lv_timer_t *) {
+    static time_t lastSec = 0;
+    static uint32_t lastSolarVer = 0xFFFFFFFF;
+    static uint32_t lastWxVer = 0xFFFFFFFF;
+    static time_t   lastWxMin = 0;
+
+    // Web'den ya da portaldan ayar değişti: alanları ve gezinmeyi tazele
+    if (g_settingsVersion != s_setVerSeen) {
+        s_setVerSeen = g_settingsVersion;
+        bool editing = s_kb && !lv_obj_has_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
+        Settings cs = settingsGet();
+        if (cs.clockView != s_clkView) clkShowView(cs.clockView);
+        if (!editing) fillSettingsFields();
+        else {
+            Settings s = cs;
+            brShow(s.brightPct);
+            ssShowControls(s);
+            anShowControls(s.autoNavOn, s.autoNavSec);
+            anApply(s.autoNavOn, s.autoNavSec);
+            refreshStationPos();
+            extShowControls(s);
+        }
+        if (s_gmEver) gmPlaceDot(gmMe, s_myLat, s_myLon);   // lokatör değişmiş olabilir
+    }
+    time_t now = time(nullptr);
+    scrTick(now);                        // ekran koruyucu (arka ışık)
+    batMonTick(s_batOn);                 // pil ölçümü (kapalıyken IO6 okunmaz)
+    if (now != lastSec) {
+        lastSec = now;
+        updateClock(now);
+        updateSettings();
+    }
+    if (g_solarVersion != lastSolarVer) {
+        lastSolarVer = g_solarVersion;
+        updateSolar();
+    }
+    // Hava durumu: yeni çekimde ya da dakikada bir ("eski" / Wi-Fi durumu)
+    if (g_wxVersion != lastWxVer || now / 60 != lastWxMin) {
+        lastWxVer = g_wxVersion;
+        lastWxMin = now / 60;
+        updateWeather();
+    }
+    if (g_wifiListVersion != s_wlVerSeen) {
+        s_wlVerSeen = g_wifiListVersion;
+        rebuildWifiList();
+    }
+    pollSpots();
+    gmTick();                            // gray line haritası (parça parça)
+    satTick(now);                        // UYDU sekmesi (açıkken)
+    aprsTick(now);                       // APRS sekmesi (açıkken)
+    nfTick();                            // bildirim şeridi
+}
+
+lv_obj_t *uiCreate() {
+    s_main = lv_obj_create(nullptr);          // ayrı ekran: açılış bayrağı lv_scr_act()'te
+    lv_obj_t *scr = s_main;
+    lv_obj_set_style_bg_color(scr, COL_BG, 0);
+    lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    buildHeader(scr);
+
+    lv_obj_t *tv = lv_tabview_create(scr, LV_DIR_TOP, 50);
+    s_tabview = tv;
+    lv_obj_set_pos(tv, 0, 56);
+    lv_obj_set_size(tv, 800, 424);
+    lv_obj_set_style_bg_color(tv, COL_BG, 0);
+    lv_obj_t *btns = lv_tabview_get_tab_btns(tv);
+    lv_obj_set_style_text_font(btns, &font_tr_20, 0);
+    // Sekmeler arası kaydırmayı kapat: tablo kaydırmasıyla çakışmasın
+    lv_obj_clear_flag(lv_tabview_get_content(tv), LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(tv, onTabChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    buildClockTab(lv_tabview_add_tab(tv, "SAAT"));
+    buildSolarTab(lv_tabview_add_tab(tv, "YAYILIM"));
+    // 7 sekme x ~114 px: adlar font_tr_20 ile sığar (test_font_klavye/test_sekme_etiketleri_sigar)
+    buildDxTab(lv_tabview_add_tab(tv, "DX"));
+    buildBandPlanTab(lv_tabview_add_tab(tv, "BANT"));
+    buildSatTab(lv_tabview_add_tab(tv, "UYDU"));
+    buildAprsTab(lv_tabview_add_tab(tv, "APRS"));
+    buildSettingsTab(lv_tabview_add_tab(tv, "AYARLAR"));
+
+    // Ortak klavye: üst katmanda, ekranın alt kısmında, başta gizli
+    // Türkçe Q düzeni (lib/trkb): küçük/büyük harf haritaları değiştirilir;
+    // sayı/sembol ("1#") ve NUMBER modu LVGL'in varsayılanı kalır. 4 satır x
+    // ~57 px = 230 px: sekmenin üst 144 px'i (başlık + metin kutusu) açık kalır.
+    s_kb = lv_keyboard_create(lv_layer_top());
+    lv_obj_set_size(s_kb, 800, 230);
+    lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_text_font(s_kb, &font_tr_20, 0);
+    lv_obj_set_style_text_font(s_kb, &font_tr_20, LV_PART_ITEMS);   // ç ğ ı İ ö ş ü + simgeler
+    lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_TEXT_LOWER, (const char **)trkbMapLower, kbCtrlTr);
+    lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_TEXT_UPPER, (const char **)trkbMapUpper, kbCtrlTr);
+    lv_obj_add_event_cb(s_kb, kbEvent, LV_EVENT_READY, nullptr);
+    lv_obj_add_event_cb(s_kb, kbEvent, LV_EVENT_CANCEL, nullptr);
+    lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
+    nfBuild();                               // bildirim şeridi (üst katman, başta gizli)
+
+    refreshStationPos();
+    fillSettingsFields();                    // parlaklık örtüsü de burada uygulanır
+    clkShowView(settingsGet().clockView);
+    s_setVerSeen = g_settingsVersion;
+    updateSettings();
+    updateSolar();
+    rebuildWifiList();
+    scrHookTouch();                          // ekran koruyucu: ilk dokunuşu yut
+    lv_timer_create(uiTick, 250, nullptr);
+    return s_main;
+}

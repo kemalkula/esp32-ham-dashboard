@@ -1,0 +1,57 @@
+// =====================================================================
+//  dispset.h — Ekran tercihleri: yazılım parlaklığı ve SAAT görünümü
+//  (saf C++, test/test_uiset)
+//
+//  Parlaklık: bu kartta (ESP32-S3-Touch-LCD-4.3, B olmayan) arka ışık
+//  CH422G EXIO2 (DISP) ile yalnız AÇ/KAPA sürülür; PWM yok. Ayar, ekranın
+//  üstüne konan yarı saydam siyah bir örtüyle YAZILIMLA karartır: arka ışık
+//  kısılmaz, güç tasarrufu sağlamaz. En düşük değer (DIM_MIN_PCT) okunabilir
+//  kalacak şekilde sınırlıdır.
+//
+//  SAAT görünümü: 0 = iki saat (UTC + yerel), 1 = yalnız UTC, 2 = yalnız yerel.
+// =====================================================================
+#pragma once
+#include <stdint.h>
+
+#define DIM_MIN_PCT      30     // en karanlık: örtü %70 siyah
+#define DIM_MAX_PCT     100     // örtü yok
+#define DIM_DEFAULT_PCT 100
+
+uint8_t dimClampPct(int pct);
+// Örtünün saydamsızlığı (0 = görünmez .. 255 = tam siyah); 100 % -> 0
+uint8_t dimOverlayOpa(int pct);
+
+enum ClockView : uint8_t { CLK_BOTH = 0, CLK_UTC = 1, CLK_LOCAL = 2 };
+
+// NVS'ten gelen değeri doğrula (bilinmeyen -> CLK_BOTH)
+uint8_t clkViewSanitize(int v);
+// Dokunma: iki saatli görünümde dokunulan blok (CLK_UTC / CLK_LOCAL) tek
+// görünüme geçer; tek görünümde herhangi bir dokunma iki saate döner.
+uint8_t clkViewOnTap(uint8_t cur, uint8_t tappedBlock);
+
+// Üst çubuk saati (README "Sonraki adımlar" 13):
+//   SAAT sekmesi + iki saat      -> gizli (iki saat zaten ekranda)
+//   SAAT sekmesi + yalnız UTC    -> yerel saat (kısa etiket "TA")
+//   SAAT sekmesi + yalnız yerel  -> UTC
+//   diğer sekmeler               -> UTC
+enum HdrClock : uint8_t { HDR_CLK_HIDDEN = 0, HDR_CLK_UTC = 1, HDR_CLK_LOCAL = 2 };
+uint8_t hdrClockMode(bool onClockTab, uint8_t clockView);
+
+// Ekran koruyucu (README "Sonraki adımlar" 11): arka ışık CH422G EXIO2 ile
+// gerçekten KAPATILIR. İki kural (biri yeterli):
+//   1) Dokunulmazsa N dk sonra (0 = kapalı, 1..SS_MAX_MIN)
+//   2) Gece aralığı açıksa ve yerel saat [başlangıç, bitiş) içindeyse
+//      SS_NIGHT_IDLE_MS dokunulmamışsa (gece dokununca ekran kısa süre açılır)
+// Gece aralığı gece yarısını geçebilir (23:00-07:00). Başlangıç == bitiş:
+// aralık boş. Saat bilinmiyorsa (NTP yok, localMin < 0) gece kuralı işlemez.
+#define SS_MAX_MIN        60
+#define SS_NIGHT_IDLE_MS  60000UL
+#define SS_DEF_NIGHT_START (23 * 60)
+#define SS_DEF_NIGHT_END   (7 * 60)
+uint8_t  ssClampMin(int m);               // 0..SS_MAX_MIN
+uint16_t ssClampMinOfDay(int m);          // 0..1439 (sınır dışı -> kırpılır)
+bool     ssInWindow(int startMin, int endMin, int nowMin);
+bool     ssShouldBeOff(uint32_t idleMs, uint8_t timeoutMin, bool nightOn,
+                       int nightStart, int nightEnd, int localMin);
+// "HH:MM" -> dakika (0..1439); geçersizse -1
+int      ssParseHHMM(const char *s);

@@ -1,0 +1,46 @@
+// Otomatik üretildi: test/fixtures/hamqsl_solarxml_2026-12-04.xml
+// Kaynak: https://www.hamqsl.com/solarxml.php (2026-12-04 17:10 GMT verisi, gerçek yanıt)
+#pragma once
+static const char FIXTURE_SOLARXML[] = R"XML(<?xml version="1.0" encoding="UTF-8" ?>
+<solar>
+	<solardata>
+		<source url="http://www.hamqsl.com/solar.html">N0NBH</source>
+		<updated> 04 Dec 2026 1710 GMT</updated>
+		<solarflux>127</solarflux>
+		<aindex> 5</aindex>
+		<kindex> 2</kindex>
+		<kindexnt>No Report</kindexnt>
+		<xray>B6.4</xray>
+		<sunspots>57</sunspots>
+		<heliumline>118.4</heliumline>
+		<protonflux>33</protonflux>
+		<electonflux>1920</electonflux>
+		<aurora> 3</aurora>
+		<normalization>1.99</normalization>
+		<latdegree>65.6</latdegree>
+		<solarwind>529.9</solarwind>
+		<magneticfield> -4.3</magneticfield>
+		<calculatedconditions>
+			<band name="80m-40m" time="day">Fair</band>
+			<band name="30m-20m" time="day">Good</band>
+			<band name="17m-15m" time="day">Good</band>
+			<band name="12m-10m" time="day">Fair</band>
+			<band name="80m-40m" time="night">Good</band>
+			<band name="30m-20m" time="night">Good</band>
+			<band name="17m-15m" time="night">Good</band>
+			<band name="12m-10m" time="night">Poor</band>
+		</calculatedconditions>
+		<calculatedvhfconditions>
+			<phenomenon name="vhf-aurora" location="northern_hemi">Band Closed</phenomenon>
+			<phenomenon name="E-Skip" location="europe">Band Closed</phenomenon>
+			<phenomenon name="E-Skip" location="north_america">Band Closed</phenomenon>
+			<phenomenon name="E-Skip" location="europe_6m">Band Closed</phenomenon>
+			<phenomenon name="E-Skip" location="europe_4m">Band Closed</phenomenon>
+		</calculatedvhfconditions>
+		<geomagfield>QUIET</geomagfield>
+		<signalnoise>S1-S2</signalnoise>
+		<fof2></fof2>
+		<muffactor></muffactor>
+		<muf>NoRpt</muf>
+	</solardata>
+</solar>)XML";

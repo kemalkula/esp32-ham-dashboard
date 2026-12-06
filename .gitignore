@@ -1,0 +1,16 @@
+# Derleme çıktıları
+.pio/
+.vscode/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.log
+
+# Gizli ayarlar: Wi-Fi / web şifresi, e-posta. YALNIZ config.example.h yüklenir.
+include/config.h
+
+# İşletim sistemi
+Thumbs.db
+.DS_Store
