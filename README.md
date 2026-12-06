@@ -836,9 +836,9 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
 3. ~~Daha büyük saat rakamları için yalnız-rakam fontu~~ (yapıldı 2026-12-06): SAAT sekmesinde bir saate dokununca kalın Montserrat Bold 140 px rakamlar (`src/fonts/font_trb_140.c`, `tools/gen_fonts.ps1`).
 4. ~~Ekran üstü ayar düzenleme~~ (yapıldı 2026-12-05): (lv_keyboard) ve DX listesinde çağrı işareti filtresi, CW/SSB/FT8 mod filtresi.
 5. ~~Lokatörden güneş doğuş/batış~~ (yapıldı 2026-12-05): saatleri (gray line), DX spot'u için yön/mesafe hesabı (KN41GX'ten).
-6. HTTPS için kök sertifika eklemek (`setCACert`).
+6. ~~HTTPS için kök sertifika eklemek (`setCACert`).~~ **Vazgeçildi (2026-12-06, kullanıcı kararı):** bağlantılar `setInsecure()` ile kalır (bkz. "Bilinen sınırlamalar").
 7. ~~Arduino-ESP32 3.x'e (pioarduino) geçip bounce buffer ile görüntü kaymasını kökten çözmek.~~ Yapıldı (2026-12-05, LVGL 8.3'te kalındı). Kalan: LVGL 9'a geçiş (ayrı iş; `ui.cpp` yeniden yazılır) ve isteğe bağlı 2 çerçeve tamponlu yırtılmasız çizim.
-8. Kutu: `3d-baski` ajanıyla masaüstü eğimli muhafaza (kartın montaj delikleri ölçülerek).
+8. ~~Kutu: masaüstü eğimli muhafaza.~~ **Yapıldı (2026-12-06):** kullanıcı hazır bir kutu tasarımı bulup bastı.
 9. ~~**Çoklu Wi-Fi ağı**~~ (yapıldı 2026-12-05): Şu an NVS'te tek ağ (son portal kaydı) + `config.h`'deki ağ tutuluyor; yeni ağ eskisinin üzerine yazılıyor. Hedef: portaldan 4-5 ağ kaydı (NVS'te liste), açılışta tarama yapıp kayıtlılardan en güçlü sinyale bağlanma (ev modemi, telefon hotspot'u, kamp/gezi), AYARLAR sekmesinde kayıtlı ağ listesi ve silme. *(Kullanıcı isteği, 2026-12-04; henüz yapılmadı.)*
 10. ~~**Pil gerilimi ve yüzdesi**~~ **yapıldı (2026-12-06, yazılım; bölücü takılı değil, kartta doğrulanacak: test listesi N, madde 90-95; bağlantı: "Pil gerilimi (isteğe bağlı)")** *(kullanıcı isteği, 2026-12-05)*. Kaynak: Waveshare şeması `ESP32-S3-Touch-LCD-4.3-Sch.pdf`.
     - **Mevcut durum:**
