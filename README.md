@@ -833,7 +833,7 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
    - USB CAT (çoğu yeni telsiz): ESP32-S3'ün USB Host modu gerekir. Ancak bu kartta GPIO19/20, USB_SEL ile USB ve CAN arasında paylaşılıyor ve USB-C portu programlamada kullanılıyor. Ayrı bir planlama ister.
    - Telsiz CAT kablosu ve protokol ayrıntıları için `telsiz` ajanına danışılabilir.
 2. ~~Türkçe glifli font~~ (yapıldı 2026-12-05): `lv_font_conv` ile Montserrat'tan `0x20-0x7F,0xC7,0xD6,0xDC,0xE7,0xF6,0xFC,0x11E,0x11F,0x130,0x131,0x15E,0x15F` aralığını içeren 20/28/48 px fontlar üretip `src/fonts/` altına eklemek.
-3. Daha büyük saat rakamları için 96 px'lik yalnız-rakam fontu (aynı araçla, yalnızca `0-9:` karakterleri; flash maliyeti çok düşük).
+3. ~~Daha büyük saat rakamları için yalnız-rakam fontu~~ (yapıldı 2026-12-06): SAAT sekmesinde bir saate dokununca kalın Montserrat Bold 140 px rakamlar (`src/fonts/font_trb_140.c`, `tools/gen_fonts.ps1`).
 4. ~~Ekran üstü ayar düzenleme~~ (yapıldı 2026-12-05): (lv_keyboard) ve DX listesinde çağrı işareti filtresi, CW/SSB/FT8 mod filtresi.
 5. ~~Lokatörden güneş doğuş/batış~~ (yapıldı 2026-12-05): saatleri (gray line), DX spot'u için yön/mesafe hesabı (KN41GX'ten).
 6. HTTPS için kök sertifika eklemek (`setCACert`).
