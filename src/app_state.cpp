@@ -8,6 +8,7 @@
 #include "graymap.h"
 #include "satpass.h"
 #include "aprs.h"
+#include "cat480.h"
 
 SemaphoreHandle_t g_dataMutex = nullptr;
 SemaphoreHandle_t g_lvglMutex = nullptr;
@@ -101,6 +102,9 @@ void settingsLoad() {
     s.nfQS    = ssClampMinOfDay(p.getUShort("nfQS", SS_DEF_NIGHT_START));
     s.nfQE    = ssClampMinOfDay(p.getUShort("nfQE", SS_DEF_NIGHT_END));
     s.nfBlink = p.getBool("nfBlink", true);
+    s.catOn   = p.getBool("catOn", false);                         // varsayılan KAPALI
+    s.catBaud = catBaudClamp(p.getULong("catBaud", CAT_BAUD_DEFAULT));
+    s.catWarn = p.getBool("catWarn", true);                        // varsayılan AÇIK
     p.end();
 
     xSemaphoreTake(g_dataMutex, portMAX_DELAY);
@@ -148,6 +152,9 @@ void settingsSave() {
     p.putUShort("nfQS", s.nfQS);
     p.putUShort("nfQE", s.nfQE);
     p.putBool("nfBlink", s.nfBlink);
+    p.putBool("catOn", s.catOn);
+    p.putULong("catBaud", s.catBaud);
+    p.putBool("catWarn", s.catWarn);
     p.end();
 }
 

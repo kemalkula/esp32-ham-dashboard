@@ -29,6 +29,8 @@
 #include "satpass.h"
 #include "sat.h"
 #include "aprs_is.h"
+#include "aprsmap.h"
+#include "cat.h"
 #include <lvgl.h>
 #include <WiFi.h>
 #include <time.h>
@@ -68,6 +70,7 @@ static lv_obj_t *solBandDay[SOLAR_BAND_COUNT], *solBandNight[SOLAR_BAND_COUNT];
 static lv_obj_t *solInfo;
 static void extShowControls(const Settings &s);   // harita/uydu/APRS/bildirim ayarları
 static lv_obj_t *dxFilter, *dxMode, *dxCallTa, *dxTable, *dxCount;
+static lv_obj_t *dxCat;                  // CAT açıkken: telsiz frekansı/mod + segment satırı
 static lv_obj_t *setInfo, *setTab;
 static lv_obj_t *s_tabview;
 static lv_obj_t *bpBtns, *bpTable, *bpInfo;
@@ -1021,6 +1024,8 @@ static bool     s_dxDirty = true;
 static uint32_t s_dxLastBuild = 0;
 static uint32_t s_spotVerSeen = 0xFFFFFFFF;
 static Spot    *s_dxBuf = nullptr;      // halkanın kopyası (PSRAM)
+static int16_t  s_dxRowIdx[SPOT_RING];  // tablo satırı-1 -> s_dxBuf indeksi (QSY dokunuşu)
+static int      s_dxRows = 0;
 
 // Önce eşleşen satırları say, satır sayısını BİR kez ayarla, sonra doldur.
 static void rebuildSpotTable() {
@@ -1053,9 +1058,11 @@ static void rebuildSpotTable() {
         lv_table_set_cell_value(dxTable, row, 5, bpTagOfKHz(s.freqKHz));   // R1 segment etiketi
         lv_table_set_cell_value(dxTable, row, 6, s.spotter);
         lv_table_set_cell_value(dxTable, row, 7, s.comment);
+        s_dxRowIdx[row - 1] = (int16_t)i;
         row++;
     }
     char cnt[48];
+    s_dxRows = row - 1;
     snprintf(cnt, sizeof(cnt), "%d / %d spot", matches, n);
     lv_label_set_text(dxCount, cnt);
     s_dxDirty = false;
@@ -1091,6 +1098,79 @@ static void onCallFilter(lv_event_t *e) {
 static void onCallClear(lv_event_t *) {
     lv_textarea_set_text(dxCallTa, "");          // VALUE_CHANGED -> onCallFilter
     kbHide();
+}
+
+// ---------------------------------------------------------------------
+//  CAT (Kenwood TS-480): DX spotuna dokun -> onaylı QSY (README "CAT kontrolü")
+//  Kullanıcı kararı (2026-12-06): FA/MD hiçbir frekans için ENGELLENMEZ;
+//  onay penceresi her QSY'de gelir, kurala uymayan hedefte (AYARLAR "Bant dışı
+//  QSY uyarısı" açıksa) ek uyarı satırı gösterilir. Yayına geçirme komutu yok.
+// ---------------------------------------------------------------------
+static uint32_t s_qsyHz = 0;
+static uint8_t  s_qsyMode = 0;
+
+// Dış kaynaklı metni (cluster/APRS çağrı adı) recolor etiketine güvenle koy
+static void copyNoRecolor(char *dst, size_t n, const char *src) {
+    strlcpy(dst, src, n);
+    for (char *c = dst; *c; ++c) if (*c == '#') *c = ' ';
+}
+
+static void onQsyConfirm(lv_event_t *e) {
+    lv_obj_t *mbox = lv_event_get_current_target(e);
+    if (lv_msgbox_get_active_btn(mbox) == 0 && s_qsyHz) {    // "Evet"
+        if (!catRequestQsy(s_qsyHz, s_qsyMode))
+            notifyPost(NF_SYS, "QSY gönderilemedi: CAT kapalı");
+    }
+    s_qsyHz = 0;
+    lv_msgbox_close_async(mbox);
+}
+
+static void onInfoClose(lv_event_t *e) { lv_msgbox_close_async(lv_event_get_current_target(e)); }
+
+static lv_obj_t *mkMsgbox(const char *title, const char *txt, const char **btns, lv_event_cb_t cb, lv_coord_t w) {
+    lv_obj_t *mbox = lv_msgbox_create(nullptr, title, txt, btns, false);
+    lv_obj_set_width(mbox, w);
+    lv_obj_set_style_text_font(mbox, &font_tr_20, 0);
+    lv_label_set_recolor(lv_msgbox_get_text(mbox), true);
+    lv_obj_set_height(lv_msgbox_get_btns(mbox), 60);
+    lv_obj_add_event_cb(mbox, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_center(mbox);
+    return mbox;
+}
+
+static void onDxTableClick(lv_event_t *e) {
+    uint16_t row, col;
+    lv_table_get_selected_cell(lv_event_get_target(e), &row, &col);
+    if (row == LV_TABLE_CELL_NONE || row == 0 || row > s_dxRows || !s_dxBuf) return;
+    Settings cs = settingsGet();
+    if (!cs.catOn) return;                     // CAT kapalı: dokunuş eskisi gibi hiçbir şey yapmaz
+    int idx = s_dxRowIdx[row - 1];
+    if (idx < 0 || idx >= SPOT_RING) return;
+    const Spot sp = s_dxBuf[idx];              // kopya: tablo arada yeniden kurulabilir
+    uint32_t hz = (uint32_t)llround((double)sp.freqKHz * 100.0) * 10u;   // 10 Hz'e yuvarla
+    char f[16], txt[400], dx[sizeof(sp.dx)];
+    catFmtFreq(hz, f, sizeof(f));
+    copyNoRecolor(dx, sizeof(dx), sp.dx);
+    static const char *okBtn[] = {"Tamam", ""};
+    if (!catRigCanTune(hz)) {
+        snprintf(txt, sizeof(txt), "%s  %s MHz\n\nTS-480 bu frekansı ayarlayamaz\n(cihaz aralığı 0,03-60 MHz).", dx, f);
+        mkMsgbox("QSY", txt, okBtn, onInfoClose, 520);
+        return;
+    }
+    uint8_t mode = catModeForSpot(hz, (uint8_t)dxModeOf(sp.freqKHz, sp.comment));
+    CatView v;
+    catCopyView(&v);
+    size_t k = snprintf(txt, sizeof(txt), "DX: %s\nFrekans: %s MHz\nMod: %s\n\nTelsiz bu frekansa ayarlansın mı?",
+                        dx, f, catModeName(mode));
+    CatQsyWarn w = catQsyCheck(hz);
+    if (cs.catWarn && w != CAT_QSY_OK && k < sizeof(txt))
+        k += snprintf(txt + k, sizeof(txt) - k, "\n\n#FFB300 %s#", catQsyWarnText(w));
+    if (v.state != CATS_OK && k < sizeof(txt))
+        snprintf(txt + k, sizeof(txt) - k, "\n\n#8B98A5 Not: %s.#", v.state == CATS_NOREPLY ? "telsiz şu an yanıt vermiyor" : "telsiz bağlantısı kuruluyor");
+    s_qsyHz = hz;
+    s_qsyMode = mode;
+    static const char *btns[] = {"Evet", "Hayır", ""};
+    mkMsgbox("QSY (TS-480)", txt, btns, onQsyConfirm, 600);
 }
 
 static void buildDxTab(lv_obj_t *tab) {
@@ -1156,6 +1236,66 @@ static void buildDxTab(lv_obj_t *tab) {
     lv_obj_set_style_pad_hor(dxTable, 4, LV_PART_ITEMS);
     lv_obj_set_style_bg_color(dxTable, COL_PANEL, LV_PART_ITEMS);
     lv_obj_set_style_border_color(dxTable, lv_color_hex(0x263039), LV_PART_ITEMS);
+    lv_obj_add_event_cb(dxTable, onDxTableClick, LV_EVENT_VALUE_CHANGED, nullptr);
+
+    // CAT satırı (yalnız CAT açıkken görünür; tablo 30 px aşağı kayar)
+    dxCat = mkLabel(tab, &font_tr_16, COL_TEXT, "");
+    lv_label_set_recolor(dxCat, true);
+    lv_label_set_long_mode(dxCat, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(dxCat, 776);
+    lv_obj_set_pos(dxCat, 2, 110);
+    lv_obj_add_flag(dxCat, LV_OBJ_FLAG_HIDDEN);
+}
+
+static CatView  s_catView;               // LVGL görevindeki kopya (~150 B)
+static uint32_t s_catVerSeen = 0xFFFFFFFF;
+static bool     s_catShown = false;
+
+static void dxShowCat(bool on) {
+    if (on == s_catShown) return;
+    s_catShown = on;
+    if (on) { lv_obj_clear_flag(dxCat, LV_OBJ_FLAG_HIDDEN); lv_obj_set_pos(dxTable, 0, 136); lv_obj_set_size(dxTable, 776, 224); }
+    else    { lv_obj_add_flag(dxCat, LV_OBJ_FLAG_HIDDEN);   lv_obj_set_pos(dxTable, 0, 106); lv_obj_set_size(dxTable, 776, 254); }
+}
+
+// Başlık çubuğu için kısa CAT metni (recolor); kapalıyken boş
+static void catHeaderText(char *out, size_t n) {
+    out[0] = 0;
+    if (s_catView.state == CATS_OFF) return;
+    if (s_catView.state == CATS_OK && s_catView.haveSt) {
+        uint32_t hz = s_catView.st.hz;
+        snprintf(out, n, "#%s %lu.%03lu %s#  ", s_catView.st.tx ? "FF5252" : "4FC3F7",
+                 (unsigned long)(hz / 1000000UL), (unsigned long)(hz / 1000UL % 1000UL), catModeName(s_catView.st.mode));
+    } else {
+        snprintf(out, n, "#%s CAT#  ", s_catView.state == CATS_NOREPLY ? "C62828" : "C99A06");
+    }
+}
+
+static void catTick() {
+    if (g_catVersion == s_catVerSeen) return;
+    s_catVerSeen = g_catVersion;
+    if (!catCopyView(&s_catView)) return;
+    dxShowCat(s_catView.state != CATS_OFF);
+    if (s_catView.state == CATS_OFF) return;
+    char b[256];
+    if (s_catView.state == CATS_OK && s_catView.haveSt) {
+        char f[16];
+        catFmtFreq(s_catView.st.hz, f, sizeof(f));
+        const BpBand *bd = nullptr;
+        const BpSegment *sg = bpFind(s_catView.st.hz / 1000.0, &bd);
+        char seg[140];
+        if (sg) snprintf(seg, sizeof(seg), "%s %s: %s  ·  TR: %s", bd->name, sg->tag, sg->usage, bpTrLabel(sg->loHz, sg->hiHz));
+        else if (bd) snprintf(seg, sizeof(seg), "%s (planda tanımsız aralık)", bd->name);
+        else snprintf(seg, sizeof(seg), "#FFB300 bant planı dışı#");
+        snprintf(b, sizeof(b), "#4FC3F7 TS-480: %s MHz %s#%s  ·  %s", f, catModeName(s_catView.st.mode),
+                 s_catView.st.tx ? "  #FF5252 YAYINDA#" : "", seg);
+    } else if (s_catView.state == CATS_NOREPLY) {
+        snprintf(b, sizeof(b), "#C62828 TS-480: Telsiz yanıt vermiyor# (%lu baud) · yeniden deneniyor",
+                 (unsigned long)s_catView.baud);
+    } else {
+        snprintf(b, sizeof(b), "#C99A06 TS-480: bağlanıyor (%lu baud)...#", (unsigned long)s_catView.baud);
+    }
+    if (strcmp(lv_label_get_text(dxCat), b) != 0) lv_label_set_text(dxCat, b);
 }
 
 static void pollSpots() {
@@ -1490,13 +1630,23 @@ static void satTick(time_t now) {
 #define APRS_TXT_CAP 4096
 static const lv_coord_t APRS_COLW[APRS_COLS] = {124, 112, 84, 84, 78, 58, 220};
 static lv_obj_t *aprsStatus, *aprsList, *aprsCol[APRS_COLS], *aprsSortLbl;
+static lv_obj_t *aprsSortBtn, *aprsViewLbl, *aprsHead[APRS_COLS];
 static char     *s_aprsTxt[APRS_COLS];
 static AprsView *s_aprsView = nullptr;
 static bool      s_aprsByDist = true, s_aprsDirty = true;
+static bool      s_aprsMapMode = false;      // liste / harita (RAM'de; açılışta liste)
+static void amShowMode();                    // APRS haritası (aşağıda)
+static void amBuild(lv_obj_t *tab);
 
 static void onAprsSort(lv_event_t *) {
     s_aprsByDist = !s_aprsByDist;
     lv_label_set_text(aprsSortLbl, s_aprsByDist ? "Mesafe" : "Son duyulan");
+    s_aprsDirty = true;
+}
+
+static void onAprsView(lv_event_t *) {
+    s_aprsMapMode = !s_aprsMapMode;
+    amShowMode();
     s_aprsDirty = true;
 }
 
@@ -1509,16 +1659,20 @@ static void buildAprsTab(lv_obj_t *tab) {
     }
     aprsStatus = mkLabel(tab, &font_tr_16, COL_DIM, "");
     lv_label_set_long_mode(aprsStatus, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(aprsStatus, 640);
-    lv_obj_t *b = mkBtn(tab, 656, -4, 120, 28, "", onAprsSort, lv_color_hex(0x37474F));
-    aprsSortLbl = lv_obj_get_child(b, 0);
+    lv_obj_set_width(aprsStatus, 516);
+    lv_obj_t *vb = mkBtn(tab, 526, -4, 120, 28, "", onAprsView, lv_color_hex(0x1565C0));
+    aprsViewLbl = lv_obj_get_child(vb, 0);
+    lv_obj_set_style_text_font(aprsViewLbl, &font_tr_16, 0);
+    lv_label_set_text(aprsViewLbl, "Harita");
+    aprsSortBtn = mkBtn(tab, 656, -4, 120, 28, "", onAprsSort, lv_color_hex(0x37474F));
+    aprsSortLbl = lv_obj_get_child(aprsSortBtn, 0);
     lv_obj_set_style_text_font(aprsSortLbl, &font_tr_16, 0);
     lv_label_set_text(aprsSortLbl, "Mesafe");
     static const char *heads[APRS_COLS] = {"ÇAĞRI", "TÜR", "MESAFE", "YÖN", "HIZ", "SON", "YORUM"};
     lv_coord_t x = 8;
     for (int c = 0; c < APRS_COLS; c++) {
-        lv_obj_t *h = mkLabel(tab, &font_tr_16, COL_DIM, heads[c]);
-        lv_obj_set_pos(h, x, 26);
+        aprsHead[c] = mkLabel(tab, &font_tr_16, COL_DIM, heads[c]);
+        lv_obj_set_pos(aprsHead[c], x, 26);
         x += APRS_COLW[c];
     }
     aprsList = mkPanel(tab, 0, 48, 776, 298);
@@ -1536,6 +1690,7 @@ static void buildAprsTab(lv_obj_t *tab) {
         x += APRS_COLW[c];
     }
     lv_label_set_recolor(aprsCol[0], true);
+    amBuild(tab);                            // harita görünümünün sağ paneli (başta gizli)
 }
 
 static void updateAprsTab() {
@@ -1600,6 +1755,295 @@ static void aprsTick(time_t now) {
     minSeen = now / 60;
     lastMs = lv_tick_get();
     updateAprsTab();
+}
+
+// ---------------------------------------------------------------------
+//  APRS haritası (README 20): lib/aprsmap (saf, testli)
+// ---------------------------------------------------------------------
+// Yerleşim: tuval (0,30) 440x316 | sağ panel (448,30) 328x316 (açıklama,
+// en yakınlar, kıyı uyarısı). Tuval tamponu PSRAM'de, harita görünümü ilk
+// açıldığında ayrılır (440x316x2 = 278 080 B). Gray line tamponuyla
+// PAYLAŞILMADI: farklı boyut/adım; paylaşılsa her YAYILIM <-> APRS geçişinde
+// 2,5 sn'lik gray line yeniden çizimi ve o arada bozuk görüntü olurdu.
+// PSRAM'de ~6 MB boş var. Çizim LVGL görevinde, 250 ms'lik uiTick başına
+// bir dilim: dolgu (3 dilim) -> kıyı (dilim başına AM_COAST_PTS nokta) ->
+// halkalar + istasyonlar + etiketler (1 dilim). Yalnız APRS sekmesi +
+// harita görünümü açık ve ekran açıkken; en çok 15 sn'de bir (yeni paket),
+// veri yoksa dakikada bir (soluklaşma), ayar değişince 2 sn içinde.
+#define AM_W 440
+#define AM_H 316
+#define AM_X 0
+#define AM_Y 30
+#define AM_MARGIN 8
+#define AM_BG_ROWS 106
+#define AM_COAST_PTS 1200
+#define AM_DOT_R 3
+
+struct AmWork {                              // PSRAM (dahili RAM'e yük yok)
+    AmCoastCursor cur;
+    uint8_t  idx[APRS_MAX_ST];
+    int16_t  ax[APRS_MAX_ST], ay[APRS_MAX_ST], lw[APRS_MAX_ST], lh[APRS_MAX_ST];
+    uint16_t col[APRS_MAX_ST];
+    AmBox    box[APRS_MAX_ST];
+    bool     placed[APRS_MAX_ST];
+    char     legend[720];
+};
+static lv_obj_t *s_aprsTabObj, *amCanvas, *amPanel, *amLegend, *amWarn;
+static uint16_t *s_amBuf = nullptr;
+static AmWork   *s_amWork = nullptr;
+enum { AMS_IDLE = 0, AMS_BG, AMS_COAST, AMS_OVERLAY };
+static uint8_t  s_amStage = AMS_IDLE;
+static int      s_amRow = 0;
+static AmView   s_amView;
+static AmProj   s_amProj;
+static AmSurf   s_amSurf;
+static int32_t  s_amCull[4];
+static AmCover  s_amCover = AM_COVER_NONE;
+static uint32_t s_amLastMs = 0, s_amVerSeen = 0xFFFFFFFF, s_amSetSeen = 0xFFFFFFFF;
+static bool     s_amEver = false, s_amForce = true, s_amAllocFail = false;
+static time_t   s_amDrawnAt = 0;
+
+static uint16_t c565(uint32_t rgb) { return amRgb565(rgb); }
+#define AMC_OUT    c565(0x161C24)            // halka dışı (panel rengi)
+#define AMC_IN     c565(0x0D1824)            // halka içi (koyu deniz)
+#define AMC_COAST  c565(0x7CB46A)
+#define AMC_RING   c565(0x3B4C57)
+#define AMC_RINGO  c565(0x78909C)
+#define AMC_ALARM  c565(0xC99A06)
+#define AMC_CROSS  c565(0xFF1744)
+
+static void amBuild(lv_obj_t *tab) {
+    s_aprsTabObj = tab;
+    amPanel = mkPanel(tab, 448, AM_Y, 328, AM_H);
+    lv_obj_set_style_pad_all(amPanel, 8, 0);
+    amLegend = mkLabel(amPanel, &font_tr_16, COL_TEXT, "");
+    lv_label_set_long_mode(amLegend, LV_LABEL_LONG_CLIP);
+    lv_obj_set_size(amLegend, 312, 250);
+    lv_label_set_recolor(amLegend, true);
+    amWarn = mkLabel(amPanel, &font_tr_16, COL_FAIR, "");
+    lv_label_set_long_mode(amWarn, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(amWarn, 312);
+    lv_obj_align(amWarn, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_add_flag(amPanel, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Tampon + tuval: ilk harita görünümünde (PSRAM yoksa harita yok, liste çalışır)
+static bool amEnsureCanvas() {
+    if (amCanvas) return true;
+    if (s_amAllocFail) return false;
+    s_amBuf = (uint16_t *)heap_caps_malloc((size_t)AM_W * AM_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_amWork = (AmWork *)heap_caps_calloc(1, sizeof(AmWork), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_amBuf || !s_amWork) {
+        heap_caps_free(s_amBuf); s_amBuf = nullptr;
+        heap_caps_free(s_amWork); s_amWork = nullptr;
+        s_amAllocFail = true;
+        Serial.println("[UI] HATA: APRS haritasi icin PSRAM ayrilamadi");
+        return false;
+    }
+    const uint16_t bg = AMC_OUT;
+    for (size_t i = 0; i < (size_t)AM_W * AM_H; i++) s_amBuf[i] = bg;
+    amCanvas = lv_canvas_create(s_aprsTabObj);
+    lv_canvas_set_buffer(amCanvas, s_amBuf, AM_W, AM_H, LV_IMG_CF_TRUE_COLOR);
+    lv_obj_set_pos(amCanvas, AM_X, AM_Y);
+    Serial.printf("[UI] APRS haritasi: tuval %dx%d, %u B PSRAM\n", AM_W, AM_H, (unsigned)(AM_W * AM_H * 2 + sizeof(AmWork)));
+    return true;
+}
+
+static void showObj(lv_obj_t *o, bool on) {
+    if (!o) return;
+    if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void amShowMode() {
+    bool map = s_aprsMapMode;
+    lv_label_set_text(aprsViewLbl, map ? "Liste" : "Harita");
+    showObj(aprsList, !map);
+    showObj(aprsSortBtn, !map);
+    for (int c = 0; c < APRS_COLS; c++) showObj(aprsHead[c], !map);
+    showObj(amPanel, map);
+    if (map) {
+        if (!amEnsureCanvas()) lv_label_set_text(amLegend, "APRS haritası: PSRAM ayrılamadı");
+        s_amForce = true;
+    }
+    showObj(amCanvas, map);
+}
+
+static void amPutText(int x, int y, lv_color_t col, const char *txt) {
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = &font_tr_16;
+    d.color = col;
+    lv_canvas_draw_text(amCanvas, x, y, AM_W, &d, txt);
+}
+
+static lv_color_t c565ToLv(uint16_t c) { lv_color_t l; l.full = c; return l; }
+
+static void amPrepare() {
+    Settings s = settingsGet();
+    amViewInit(s_amView, AM_W, AM_H, AM_MARGIN, (float)s.aprsRad);
+    amProjInit(s_amProj, s_myLat, s_myLon);
+    s_amSurf.px = s_amBuf;
+    s_amSurf.w = AM_W;
+    s_amSurf.h = AM_H;
+    s_amSurf.ccx = s_amView.cx;
+    s_amSurf.ccy = s_amView.cy;
+    s_amSurf.cr = s_amView.ringPx;
+    s_amCover = amCoverage(amCoast, s_myLat, s_myLon, (float)s.aprsRad);
+    amCullBox(amCoast, s_myLat, s_myLon, (float)s.aprsRad, s_amCull);
+    amCoastCursorInit(s_amWork->cur);
+    s_amRow = 0;
+}
+
+// Halkalar, merkez, istasyonlar, etiketler ve sağ panel (tek dilim)
+static void amOverlay() {
+    Settings s = settingsGet();
+    AmWork &w = *s_amWork;
+    const AmView &v = s_amView;
+    char b[24];
+    // Mesafe halkaları + etiketleri (kuzeydoğu yönünde)
+    float rings[AM_MAX_RINGS];
+    int nr = amRings(v.radiusKm, rings, AM_MAX_RINGS);
+    for (int i = 0; i < nr; i++) {
+        int rp = (int)lroundf(rings[i] * v.pxPerKm);
+        amCircle(s_amSurf, v.cx, v.cy, rp, i == nr - 1 ? AMC_RINGO : AMC_RING);
+    }
+    int alPx = amAlarmRingPx(v, (float)s.aprsAl);
+    if (alPx > 0) {
+        amCircle(s_amSurf, v.cx, v.cy, alPx, AMC_ALARM);
+        amCircle(s_amSurf, v.cx, v.cy, alPx + 1, AMC_ALARM);
+    }
+    // Merkez artı işareti (2 px kalın)
+    for (int k = 0; k < 2; k++) {
+        amLine(s_amSurf, v.cx - 9, v.cy + k, v.cx + 9, v.cy + k, AMC_CROSS, false);
+        amLine(s_amSurf, v.cx + k, v.cy - 9, v.cx + k, v.cy + 9, AMC_CROSS, false);
+    }
+    // İstasyonlar (en yakın önce: etiket önceliği)
+    bool haveView = s_aprsView && aprsCopyView(s_aprsView);
+    int n = 0, outside = 0;
+    const int64_t now = (int64_t)time(nullptr);
+    const uint32_t maxAge = (uint32_t)s.aprsAge * 60u;
+    const int16_t lineH = (int16_t)lv_font_get_line_height(&font_tr_16);
+    int nAll = haveView ? aprsSorted(s_aprsView->tab, w.idx, APRS_MAX_ST, true) : 0;
+    for (int k = 0; k < nAll; k++) {
+        const AprsStation &a = s_aprsView->tab.st[w.idx[k]];
+        float x, y;
+        amProjectKm(s_amProj, a.lat, a.lon, x, y);
+        int32_t px, py;
+        amKmToPx(v, x, y, px, py);
+        int32_t ex = px - v.cx, ey = py - v.cy;
+        if (!amInCanvas(v, px, py) || ex * ex + ey * ey > (int32_t)(v.ringPx + 4) * (v.ringPx + 4)) { outside++; continue; }
+        uint32_t base = a.inside ? 0xFFC107 : a.moving ? 0x4FC3F7 : 0xE6EDF3;
+        uint16_t col = amBlend565(c565(base), AMC_IN, amAgeFade(now - a.lastHeard, maxAge));
+        if (amHasArrow(a.course, a.speedKmh, a.moving)) {
+            int o[6];
+            amArrow(px, py, a.course, 16, o);
+            amLine(s_amSurf, px, py, o[0], o[1], col, false);
+            amLine(s_amSurf, o[0], o[1], o[2], o[3], col, false);
+            amLine(s_amSurf, o[0], o[1], o[4], o[5], col, false);
+        }
+        w.idx[n] = w.idx[k];
+        w.ax[n] = (int16_t)px;
+        w.ay[n] = (int16_t)py;
+        w.col[n] = col;
+        lv_point_t sz;
+        lv_txt_get_size(&sz, a.call, &font_tr_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        w.lw[n] = (int16_t)(sz.x + 2);
+        w.lh[n] = lineH;
+        n++;
+    }
+    for (int i = 0; i < n; i++) {           // noktalar okların üstünde
+        amDisc(s_amSurf, w.ax[i], w.ay[i], AM_DOT_R, w.col[i]);
+        if (s_aprsView->tab.st[w.idx[i]].inside) amCircle(s_amSurf, w.ax[i], w.ay[i], AM_DOT_R + 2, w.col[i]);
+    }
+    // Halka etiketleri (istasyon etiketlerinden önce: onlar üstte kalır)
+    for (int i = 0; i < nr; i++) {
+        int rp = (int)lroundf(rings[i] * v.pxPerKm);
+        if (rp < 18) continue;
+        amFmtKm(rings[i], b, sizeof(b));
+        amPutText(v.cx + (int)(rp * 0.7071f) + 2, v.cy - (int)(rp * 0.7071f) - lineH, COL_DIM, b);
+    }
+    amPutText(v.cx + 4, v.cy - v.ringPx + 1, COL_DIM, "K");
+    int placed = amPlaceLabels(w.ax, w.ay, w.lw, w.lh, n, AM_W, AM_H, AM_DOT_R, w.box, w.placed);
+    for (int i = 0; i < n; i++) {
+        if (!w.placed[i]) continue;
+        amFillRect(s_amSurf, w.box[i].x, w.box[i].y, w.box[i].w, w.box[i].h, AMC_IN);
+        amPutText(w.box[i].x + 1, w.box[i].y, c565ToLv(w.col[i]), s_aprsView->tab.st[w.idx[i]].call);
+    }
+    lv_obj_invalidate(amCanvas);
+
+    // Sağ panel
+    char rl[48] = "";
+    size_t k = 0;
+    for (int i = 0; i < nr; i++) {
+        amFmtKm(rings[i], b, sizeof(b));
+        char *sp = strchr(b, ' ');                // "25 km" -> "25" (birim satır sonunda)
+        if (sp) *sp = 0;
+        k += snprintf(rl + k, sizeof(rl) - k, "%s%s", i ? " / " : "", b);
+        if (k >= sizeof(rl)) k = sizeof(rl) - 1;
+    }
+    char al[32];
+    if (!s.aprsAl) strlcpy(al, "kapalı", sizeof(al));
+    else if (alPx < 0) snprintf(al, sizeof(al), "%u km (harita dışı)", (unsigned)s.aprsAl);
+    else snprintf(al, sizeof(al), "%u km", (unsigned)s.aprsAl);
+    struct tm u;
+    gmtime_r(&s_amDrawnAt, &u);
+    int L = snprintf(w.legend, sizeof(w.legend),
+        "Merkez: %s (artı)\nHalkalar: %s km\nDış halka = APRS filtresi\n#C99A06 Sarı halka:# alarm %s\n"
+        "#4FC3F7 Mavi:# hareketli  Beyaz: sabit\nSoluk: eski paket  Ok: rota\n%s%d istasyon",
+        s.locator, rl, al, s.aprsOn ? "" : "APRS-IS kapalı · ", n);
+    if (outside && L > 0 && L < (int)sizeof(w.legend)) L += snprintf(w.legend + L, sizeof(w.legend) - L, " (+%d halka dışı)", outside);
+    for (int i = 0; i < n && i < 4 && L > 0 && L < (int)sizeof(w.legend); i++) {
+        const AprsStation &a = s_aprsView->tab.st[w.idx[i]];
+        char call[sizeof(a.call)];
+        copyNoRecolor(call, sizeof(call), a.call);          // APRS nesne adında '#' olabilir
+        L += snprintf(w.legend + L, sizeof(w.legend) - L, "\n  %s  %.1f km %s", call, (double)a.km, spCompass8(a.brg));
+    }
+    if (L > 0 && L < (int)sizeof(w.legend))
+        snprintf(w.legend + L, sizeof(w.legend) - L, "\nÇizim %02d:%02d:%02d UTC · %d etiket", u.tm_hour, u.tm_min, u.tm_sec, placed);
+    lv_label_set_text(amLegend, w.legend);
+    lv_label_set_text(amWarn, s_amCover == AM_COVER_NONE    ? "Bu bölge için kıyı verisi yok"
+                              : s_amCover == AM_COVER_PARTIAL ? "Kıyı verisi kısmi: harita veri bölgesinin dışına taşıyor"
+                                                              : "Kıyı: Natural Earth 1:10m");
+    lv_obj_set_style_text_color(amWarn, s_amCover == AM_COVER_FULL ? COL_DIM : COL_FAIR, 0);
+}
+
+// uiTick'ten (250 ms): bir dilim
+static void amTick() {
+    if (!s_aprsMapMode || !amCanvas || !s_amWork) return;
+    if (lv_scr_act() != s_main || s_scrOffGm || lv_tabview_get_tab_act(s_tabview) != TAB_APRS) return;
+    if (g_settingsVersion != s_amSetSeen) { s_amSetSeen = g_settingsVersion; s_amForce = true; }
+    if (s_amStage == AMS_IDLE) {
+        uint32_t nowMs = lv_tick_get();
+        bool data = g_aprsVersion != s_amVerSeen;
+        if (!amRedrawDue(nowMs, s_amLastMs, s_amEver, data, s_amForce)) return;
+        s_amVerSeen = g_aprsVersion;
+        s_amForce = false;
+        s_amLastMs = nowMs;
+        s_amDrawnAt = time(nullptr);
+        amPrepare();
+        s_amStage = AMS_BG;
+    }
+    switch (s_amStage) {
+    case AMS_BG: {
+        int y1 = s_amRow + AM_BG_ROWS;
+        amFillRows(s_amSurf, s_amRow, y1, AMC_IN, AMC_OUT);
+        s_amRow = y1;
+        if (s_amRow >= AM_H) s_amStage = s_amCover == AM_COVER_NONE ? AMS_OVERLAY : AMS_COAST;
+        break;
+    }
+    case AMS_COAST:
+        if (amDrawCoastStep(s_amWork->cur, s_amSurf, s_amView, s_amProj, amCoast, s_amCull, AMC_COAST, AM_COAST_PTS))
+            s_amStage = AMS_OVERLAY;
+        break;
+    case AMS_OVERLAY:
+        amOverlay();
+        s_amEver = true;
+        s_amStage = AMS_IDLE;
+        break;
+    default:
+        s_amStage = AMS_IDLE;
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -2245,6 +2689,66 @@ static void onNfTest(lv_event_t *) {
     notifyPost(NF_SYS, "Deneme bildirimi (AYARLAR)");
 }
 
+// ---- CAT (Kenwood TS-480), varsayılan KAPALI ----
+static lv_obj_t *catSwitch, *catBaudDd, *catWarnSwitch, *catInfo;
+
+static void onCatSwitch(lv_event_t *) {
+    Settings s = settingsGet();
+    s.catOn = lv_obj_has_state(catSwitch, LV_STATE_CHECKED);
+    settingsApply(s);                    // görev 0,5 sn içinde UART'ı açar / kapatır
+}
+
+static void onCatBaud(lv_event_t *) {
+    uint16_t i = lv_dropdown_get_selected(catBaudDd);
+    if (i >= sizeof(CAT_BAUDS) / sizeof(CAT_BAUDS[0])) return;
+    Settings s = settingsGet();
+    if (s.catBaud != CAT_BAUDS[i]) { s.catBaud = CAT_BAUDS[i]; settingsApply(s); }
+}
+
+static void onCatWarnOffConfirm(lv_event_t *e) {
+    lv_obj_t *mbox = lv_event_get_current_target(e);
+    if (lv_msgbox_get_active_btn(mbox) == 0) {      // "Evet": uyarıları kapat
+        Settings s = settingsGet();
+        s.catWarn = false;
+        settingsApply(s);
+        setChecked(catWarnSwitch, false);
+    }
+    lv_msgbox_close_async(mbox);
+}
+
+static void onCatWarnSwitch(lv_event_t *) {
+    bool on = lv_obj_has_state(catWarnSwitch, LV_STATE_CHECKED);
+    Settings s = settingsGet();
+    if (on) {
+        if (!s.catWarn) { s.catWarn = true; settingsApply(s); }
+        return;
+    }
+    if (!s.catWarn) return;
+    setChecked(catWarnSwitch, true);                // onaya kadar açık kalsın
+    static const char *btns[] = {"Evet", "Hayır", ""};
+    mkMsgbox("Bant dışı QSY uyarısı",
+             "Uyarılar kapatılacak. Telsizin hangi frekansta yayın yaptığından siz sorumlusunuz.",
+             btns, onCatWarnOffConfirm, 560);
+}
+
+static void catShowSettings() {
+    if (!catInfo) return;
+    Settings s = settingsGet();
+    char b[200];
+    if (!s.catOn) snprintf(b, sizeof(b), "Kapalı: UART açılmıyor. Bağlantı: UART%d RX %d / TX %d (U7 sökülmeli,\nMAX3232 gerekir; README \"CAT kontrolü\").",
+                           CAT_UART_NUM, CAT_RX_PIN, CAT_TX_PIN);
+    else {
+        catCopyView(&s_catView);         // sayaçlar sürüm artırmaz: saniyede bir tazele
+        const char *st = CAT_STATE_TXT[s_catView.state < 4 ? s_catView.state : 0];
+        int k = snprintf(b, sizeof(b), "Durum: %s  ·  %lu baud 8N1  ·  ID %03u%s  ·  sorgu %lu / yanıt %lu",
+                         st, (unsigned long)s_catView.baud, (unsigned)s_catView.id,
+                         s_catView.id && s_catView.id != CAT_TS480_ID ? " (TS-480 değil?)" : "",
+                         (unsigned long)s_catView.polls, (unsigned long)s_catView.replies);
+        if (k > 0 && (size_t)k < sizeof(b)) snprintf(b + k, sizeof(b) - k, "\n%s", s_catView.msg[0] ? s_catView.msg : "DX sekmesinde spota dokunun: onaylı QSY");
+    }
+    if (strcmp(lv_label_get_text(catInfo), b) != 0) lv_label_set_text(catInfo, b);
+}
+
 static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
     // --- Uydu geçişleri ---
     lv_obj_t *p = mkSection(tab, y, 150, "Uydu geçişleri (UYDU)");
@@ -2302,6 +2806,35 @@ static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
     nfBlinkCb = mkCheck(p, 0, 96, "Şerit yanıp sönsün", onNfChanged, nullptr);
     mkBtn(p, 330, 88, 260, 40, LV_SYMBOL_BELL "  Deneme bildirimi", onNfTest, lv_color_hex(0x37474F));
     y += 150 + SET_GAP;
+
+    // --- CAT (Kenwood TS-480) ---
+    p = mkSection(tab, y, 200, "CAT (TS-480)");
+    catSwitch = lv_switch_create(p);
+    lv_obj_set_pos(catSwitch, 0, 32);
+    lv_obj_set_size(catSwitch, 80, 40);
+    lv_obj_add_event_cb(catSwitch, onCatSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+    l = mkLabel(p, &font_tr_16, COL_DIM, "Yalnız okuma + frekans/mod ayarı (FA/MD), her QSY onaylı.\nYayına geçirme, güç, anten, menü komutu GÖNDERİLMEZ.");
+    lv_obj_set_pos(l, 92, 32);
+    l = mkLabel(p, &font_tr_16, COL_DIM, "Hız:");
+    lv_obj_set_pos(l, 0, 96);
+    catBaudDd = lv_dropdown_create(p);
+    lv_dropdown_set_options(catBaudDd, "4800\n9600\n19200\n38400\n57600\n115200");
+    lv_obj_set_pos(catBaudDd, 44, 84);
+    lv_obj_set_size(catBaudDd, 130, 44);
+    lv_obj_set_style_text_font(catBaudDd, &font_tr_20, 0);
+    lv_obj_set_style_text_font(lv_dropdown_get_list(catBaudDd), &font_tr_20, 0);
+    lv_obj_add_event_cb(catBaudDd, onCatBaud, LV_EVENT_VALUE_CHANGED, nullptr);
+    catWarnSwitch = lv_switch_create(p);
+    lv_obj_set_pos(catWarnSwitch, 200, 86);
+    lv_obj_set_size(catWarnSwitch, 80, 40);
+    lv_obj_add_event_cb(catWarnSwitch, onCatWarnSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
+    l = mkLabel(p, &font_tr_16, COL_DIM, "Bant dışı QSY uyarısı (onay penceresinde\nTR tahsisi / amatör bant dışı satırı)");
+    lv_obj_set_pos(l, 292, 86);
+    catInfo = mkLabel(p, &font_tr_16, COL_TEXT, "");
+    lv_label_set_long_mode(catInfo, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(catInfo, 754);
+    lv_obj_set_pos(catInfo, 0, 140);
+    y += 200 + SET_GAP;
     return y;
 }
 
@@ -2328,6 +2861,11 @@ static void extShowControls(const Settings &s) {
     if (s.nfQOn) { lv_obj_clear_state(nfQSDd, LV_STATE_DISABLED); lv_obj_clear_state(nfQEDd, LV_STATE_DISABLED); }
     else         { lv_obj_add_state(nfQSDd, LV_STATE_DISABLED);   lv_obj_add_state(nfQEDd, LV_STATE_DISABLED); }
     setChecked(nfBlinkCb, s.nfBlink);
+    setChecked(catSwitch, s.catOn);
+    setChecked(catWarnSwitch, s.catWarn);
+    for (uint16_t i = 0; i < sizeof(CAT_BAUDS) / sizeof(CAT_BAUDS[0]); i++)
+        if (CAT_BAUDS[i] == s.catBaud) lv_dropdown_set_selected(catBaudDd, i);
+    catShowSettings();
 }
 static void buildSettingsTab(lv_obj_t *tab) {
     setTab = tab;
@@ -2557,10 +3095,12 @@ static void updateSettings() {
     const char *wcol = g_wifiState == WS_CONNECTED ? "2E9E44" : (g_wifiState == WS_PORTAL ? "C99A06" : "C62828");
     const char *ccol = g_clusterState == CL_ONLINE ? "2E9E44" : (g_clusterState == CL_ERROR ? "C62828" : "C99A06");
     const char *ctxt = g_clusterState == CL_LOGIN_UNCONFIRMED ? "DXC LOGIN?" : "DXC";
-    char bat[48] = "";
+    char bat[48] = "", cat[48];
     batHeaderText(bat, sizeof(bat));     // pil ölçümü kapalıyken boş
-    snprintf(buf, sizeof(buf), "%s#%s " LV_SYMBOL_WIFI "#  #%s %s#", bat, wcol, ccol, ctxt);
-    if (g_wifiState == WS_PORTAL) snprintf(buf, sizeof(buf), "%s#C99A06 Portal#  #%s %s#", bat, ccol, ctxt);
+    catHeaderText(cat, sizeof(cat));     // CAT kapalıyken boş; açıkken "14.074 USB" ya da "CAT"
+    snprintf(buf, sizeof(buf), "%s%s#%s " LV_SYMBOL_WIFI "#  #%s %s#", cat, bat, wcol, ccol, ctxt);
+    if (g_wifiState == WS_PORTAL) snprintf(buf, sizeof(buf), "%s%s#C99A06 Portal#  #%s %s#", cat, bat, ccol, ctxt);
+    catShowSettings();
     if (strcmp(lv_label_get_text(hdrStatus), buf) != 0) lv_label_set_text(hdrStatus, buf);
     batShowSettings(s.batOn);
 }
@@ -2690,6 +3230,8 @@ static void uiTick(lv_timer_t *) {
     gmTick();                            // gray line haritası (parça parça)
     satTick(now);                        // UYDU sekmesi (açıkken)
     aprsTick(now);                       // APRS sekmesi (açıkken)
+    amTick();                            // APRS haritası (harita görünümünde, dilimli)
+    catTick();                           // CAT: DX satırı (telsiz frekansı/mod + segment)
     nfTick();                            // bildirim şeridi
 }
 

@@ -53,6 +53,7 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 </section>
 <section id="aprs">
  <div class="card dim" id="aprsst">Bekleniyor…</div>
+ <div class="card"><canvas id="amap" width="560" height="560" style="width:100%;max-width:560px;display:block;margin:auto"></canvas><div class="dim" id="aminfo" style="margin-top:6px">APRS haritası yükleniyor…</div></div>
  <div class="card scroll"><table><thead><tr><th>İstasyon</th><th>Tür</th><th>Mesafe</th><th>Yön</th><th>Hız</th><th>Son</th><th>Yorum</th></tr></thead><tbody id="aprsb"></tbody></table></div>
 </section>
 <section id="yay">
@@ -107,6 +108,9 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <h3>Bildirimler</h3>
   <div class="row"><label><input type="checkbox" id="s_nfQOn"> Gece sessiz (TA)</label><div><label>Başlangıç</label><input id="s_nfQS" type="time"></div><div><label>Bitiş</label><input id="s_nfQE" type="time"></div><label><input type="checkbox" id="s_nfBlink"> Şerit yanıp sönsün</label></div>
   <div class="dim">Sessiz aralıkta bildirim yalnız listeye yazılır: ekran uyanmaz, şerit çıkmaz.</div>
+  <h3>CAT (Kenwood TS-480)</h3>
+  <div class="row"><label><input type="checkbox" id="s_catOn"> Açık (kapalıyken UART açılmaz)</label><div><label>Hız (baud, 8N1)</label><select id="s_catBaud"><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div><label><input type="checkbox" id="s_catWarn"> Bant dışı QSY uyarısı</label></div>
+  <div class="dim" id="catst">Yalnız okuma + frekans/mod ayarı (FA/MD); yayına geçirme, güç, anten, menü komutu gönderilmez. QSY yalnız ekranda, DX spotuna dokunup onaylayarak yapılır.</div>
   <div class="row"><div><label>Yeni ayar şifresi (boş = değişmez)</label><input id="s_newpass" type="password" autocomplete="new-password"></div></div>
   <p class="row"><button class="b" id="saveS">Kaydet</button><button class="b grn" id="recon">Cluster yeniden bağlan</button></p></div>
  <div class="card"><h3>Kayıtlı Wi-Fi ağları</h3><div id="wcon" class="dim"></div>
@@ -191,7 +195,8 @@ async function loadBand(){const j=await get('/api/bandplan?band='+encodeURICompo
 $('bsel').onchange=loadBand;
 async function loadSettings(){const s=await get('/api/settings');['call','loc','chost','cport','clog','anSec','opname','opmail'].forEach(k=>$('s_'+k).value=s[k]);$('s_anOn').checked=s.anOn;anVis();$('s_ssMin').value=s.ssMin;ssVis();$('s_ntOn').checked=s.ntOn;$('s_ntStart').value=s.ntStart;$('s_ntEnd').value=s.ntEnd;$('s_batOn').checked=s.batOn;$('s_gmMin').value=s.gmMin;
  $('sgBox').innerHTML=['Hava','Amatör','Yerli','Yerli GEO'].map((n,g)=>'<label><input type="checkbox" id="s_sg'+g+'"'+(s.satGrp>>g&1?' checked':'')+'> '+n+'</label>').join('');
- ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge','aprsWl','nfQS','nfQE'].forEach(k=>$('s_'+k).value=s[k]);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink'].forEach(k=>$('s_'+k).checked=s[k]);
+ ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge','aprsWl','nfQS','nfQE'].forEach(k=>$('s_'+k).value=s[k]);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>$('s_'+k).checked=s[k]);$('s_catBaud').value=String(s.catBaud);
+ $('catst').textContent='Durum: '+(s.catState||'-')+(s.catHz?' · '+(s.catHz/1e6).toFixed(6).replace(/(\.\d{3})(\d{3})$/,'$1.$2')+' MHz '+s.catMode:'')+(s.catId?' · ID '+String(s.catId).padStart(3,'0'):'')+' · Yalnız okuma + FA/MD; yayına geçirme komutu gönderilmez. QSY yalnız ekranda (DX spotuna dokun, onayla).';
  $('s_bright').min=s.brightMin;$('s_bright').value=s.bright;brVis();
  const w=await get('/api/wifi');$('wcon').textContent=w.connected?'Bağlı: '+w.connected:'Bağlı değil';
  $('wl').innerHTML=w.nets.map(n=>'<tr><td>'+esc(n.ssid)+(n.ssid==w.connected?' <span class="ac">(bağlı)</span>':'')+'</td><td>'+(n.rssi==null?'görülmedi':n.rssi+' dBm')+'</td><td><button class="b red" data-s="'+esc(n.ssid)+'">Sil</button></td></tr>').join('')||'<tr><td colspan=3 class="dim">Kayıtlı ağ yok</td></tr>';
@@ -202,12 +207,13 @@ $('wake').onclick=async()=>{try{await post('/api/screen/wake',{});msg('Ekran aç
 function anVis(){$('anBox').style.display=$('s_anOn').checked?'block':'none'}$('s_anOn').onchange=anVis;
 $('saveS').onclick=async()=>{const d={call:$('s_call').value,loc:$('s_loc').value,chost:$('s_chost').value,cport:$('s_cport').value,clog:$('s_clog').value,anOn:$('s_anOn').checked?1:0,anSec:$('s_anSec').value,bright:$('s_bright').value,ssMin:$('s_ssMin').value,ntOn:$('s_ntOn').checked?1:0,ntStart:$('s_ntStart').value||'23:00',ntEnd:$('s_ntEnd').value||'07:00',batOn:$('s_batOn').checked?1:0,gmMin:$('s_gmMin').value,opname:$('s_opname').value.trim(),opmail:$('s_opmail').value.trim()};
  let sg=0;for(let g=0;g<4;g++)if($('s_sg'+g)&&$('s_sg'+g).checked)sg|=1<<g;d.satGrp=sg;
- ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge'].forEach(k=>d[k]=$('s_'+k).value);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink'].forEach(k=>d[k]=$('s_'+k).checked?1:0);
+ ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge'].forEach(k=>d[k]=$('s_'+k).value);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>d[k]=$('s_'+k).checked?1:0);d.catBaud=$('s_catBaud').value;
  d.aprsWl=$('s_aprsWl').value.trim().toUpperCase();d.nfQS=$('s_nfQS').value||'23:00';d.nfQE=$('s_nfQE').value||'07:00';
  if(!/^[A-Z0-9\/\-, ]{0,63}$/.test(d.aprsWl)){msg('İzleme listesi: en çok 63 karakter, A-Z 0-9 - / , boşluk');return}
  if(u8len(d.opname)>40){msg('Ad soyad en çok 40 bayt (Türkçe harf 2 bayt)');return}if(d.opmail&&(!/^[^@\s]+@[^@\s]+$/.test(d.opmail)||u8len(d.opmail)>64)){msg('E-posta geçersiz');return}
  if(!/^[A-Za-z0-9\/-]{3,15}$/.test(d.call.trim())){msg('Çağrı işareti: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)');return}
  if($('s_newpass').value)d.newpass=$('s_newpass').value;try{await post('/api/settings',d);if(d.newpass){$('pw').value=d.newpass;sessionStorage.setItem('pw',d.newpass);$('s_newpass').value=''}msg('Kaydedildi');loadState()}catch(e){}};
+$('s_catWarn').onchange=()=>{if(!$('s_catWarn').checked&&!confirm('Uyarılar kapatılacak. Telsizin hangi frekansta yayın yaptığından siz sorumlusunuz.'))$('s_catWarn').checked=true};
 $('recon').onclick=async()=>{try{await post('/api/cluster/reconnect',{});msg('Cluster yeniden bağlanıyor')}catch(e){}};
 $('wadd').onclick=async()=>{try{await post('/api/wifi/add',{ssid:$('w_ssid').value,pass:$('w_pass').value});$('w_ssid').value=$('w_pass').value='';msg('Ağ kaydedildi');loadSettings()}catch(e){}};
 $('portal').onclick=async()=>{if(!confirm('Kurulum portalı açılsın mı? Web paneli portal kapanana kadar (en çok 5 dk) çalışmaz.'))return;try{const j=await post('/api/portal',{});msg(j.info)}catch(e){}};
@@ -224,7 +230,51 @@ $('saveSat').onclick=async()=>{let on=0,rem=0;$('catb').querySelectorAll('.con')
  try{await post('/api/settings',{satOn:on,satRem:rem});catDirty=false;msg('Uydu seçimi kaydedildi');setTimeout(()=>loadSat(true).catch(()=>{}),1500)}catch(e){}};
 async function loadAprs(){const j=await get('/api/aprs');
  $('aprsst').innerHTML=(j.on?esc(j.stateText):'Kapalı (Ayarlar › APRS-IS)')+(j.on?' · '+esc(j.server||'')+' · filtre '+j.rad+' km · '+j.count+' istasyon · alarm '+(j.al?j.al+' km':'kapalı')+' · satır '+j.lines+' / konum '+j.parsed:'')+(j.error?' · <span style="color:var(--poor)">'+esc(j.error)+'</span>':'');
- $('aprsb').innerHTML=j.st.map(s=>'<tr><td class="ac">'+esc(s.call)+'</td><td>'+esc(s.sym)+'</td><td>'+s.km+' km</td><td>'+s.brg+'° '+esc(s.dir)+'</td><td>'+(s.spd>0?s.spd+' km/s':'-')+'</td><td>'+Math.round(s.age/60)+' dk</td><td>'+esc(s.cmt)+'</td></tr>').join('')||'<tr><td colspan=7 class="dim">'+(j.on?'Henüz istasyon yok':'APRS-IS kapalı')+'</td></tr>'}
+ $('aprsb').innerHTML=j.st.map(s=>'<tr><td class="ac">'+esc(s.call)+'</td><td>'+esc(s.sym)+'</td><td>'+s.km+' km</td><td>'+s.brg+'° '+esc(s.dir)+'</td><td>'+(s.spd>0?s.spd+' km/s':'-')+'</td><td>'+Math.round(s.age/60)+' dk</td><td>'+esc(s.cmt)+'</td></tr>').join('')||'<tr><td colspan=7 class="dim">'+(j.on?'Henüz istasyon yok':'APRS-IS kapalı')+'</td></tr>'
+ amDraw(j).catch(()=>{$('aminfo').textContent='APRS haritası çizilemedi'})}
+// APRS haritası: cihazdaki lib/aprsmap ile aynı izdüşüm (merkezden eşit uzaklıklı), halkalar, kıyı (/api/coast, önbellekli)
+let amCst=null;
+async function amLoad(){if(amCst)return amCst;const r=await fetch('/api/coast');if(!r.ok)throw 0;const v=new DataView(await r.arrayBuffer());
+ if(v.byteLength<44||String.fromCharCode(v.getUint8(0),v.getUint8(1),v.getUint8(2),v.getUint8(3))!='CST1')throw 0;
+ const g=i=>v.getInt32(4+i*4,true),nL=v.getUint32(32,true),s0=44+(nL+1)*4,u=g(6)*1e-5,lines=[];if(s0>v.byteLength)throw 0;
+ for(let l=0;l<nL;l++){let p=s0+v.getUint32(44+l*4,true),e=Math.min(v.byteLength,s0+v.getUint32(48+l*4,true)),la=0,lo=0,f=true;const pts=[];
+  while(p<e){if(f){if(e-p<4)break;la=v.getInt16(p,true);lo=v.getInt16(p+2,true);p+=4;f=false}
+   else{const d=v.getInt8(p);if(d==-128){if(e-p<5)break;la=v.getInt16(p+1,true);lo=v.getInt16(p+3,true);p+=5}else{if(e-p<2)break;la+=d;lo+=v.getInt8(p+1);p+=2}}
+   pts.push([(la+g(4))*u,(lo+g(5))*u])}
+  lines.push(pts)}
+ return amCst={box:[g(0)*1e-5,g(1)*1e-5,g(2)*1e-5,g(3)*1e-5],lines}}
+function amProj(la0,lo0,la,lo){const R=Math.PI/180;let dl=lo-lo0;dl=((dl+540)%360+360)%360-180;const dp=(la-la0)*R,dL=dl*R,cp=Math.cos(la*R),s1=Math.sin(dp/2),s2=Math.sin(dL/2);
+ const h=Math.min(1,Math.max(0,s1*s1+Math.cos(la0*R)*cp*s2*s2)),c=2*Math.asin(Math.sqrt(h)),k=c>1e-9?c/Math.max(Math.sin(c),1e-9):1;
+ return[6371*k*cp*Math.sin(dL),6371*k*(Math.sin(dp)+Math.sin(la0*R)*cp*2*s2*s2)]}
+function amNice(v){let b=1;while(b*10<=v)b*=10;while(b>v)b/=10;for(const m of[5,2.5,2,1])if(m*b<=v*1.0001)return m*b;return b}
+function amRings(R){const o=[];for(const r of[amNice(R/4),amNice(R/2)])if(r>0&&r<R*.9&&!o.includes(r))o.push(r);o.push(R);return o}
+function amCover(c,la,lo,R){const b=c.box;if(!(la>=b[0]&&la<=b[1]&&lo>=b[2]&&lo<=b[3]))return 0;const d=R/111.195,e=Math.max(Math.abs(la-d),Math.abs(la+d)),cs=e>=89?0:Math.cos(e*Math.PI/180),dl=cs<.01?180:Math.min(180,R/(111.195*cs));
+ return(la-d>=b[0]&&la+d<=b[1]&&lo-dl>=b[2]&&lo+dl<=b[3])?2:1}
+async function amDraw(j){const cv=$('amap'),x=cv.getContext('2d'),W=cv.width,H=cv.height,cx=W/2,cy=H/2,rp=Math.min(W,H)/2-12,R=Math.max(1,j.rad),s=rp/R;
+ const P=(la,lo)=>{const p=amProj(j.myLat,j.myLon,la,lo);return[cx+p[0]*s,cy-p[1]*s]};
+ x.globalAlpha=1;x.fillStyle='#161c24';x.fillRect(0,0,W,H);x.beginPath();x.arc(cx,cy,rp,0,7);x.fillStyle='#0d1824';x.fill();
+ let cov=0,c=null;try{c=await amLoad();cov=j.posOk?amCover(c,j.myLat,j.myLon,R):0}catch(e){c=null}
+ if(c&&cov){x.save();x.beginPath();x.arc(cx,cy,rp,0,7);x.clip();x.strokeStyle='#7cb46a';x.lineWidth=1;
+  for(const ln of c.lines){x.beginPath();ln.forEach((p,i)=>{const q=P(p[0],p[1]);i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1])});x.stroke()}x.restore()}
+ const rs=amRings(R);x.font='13px system-ui,sans-serif';
+ rs.forEach((r,i)=>{x.beginPath();x.arc(cx,cy,r*s,0,7);x.strokeStyle=i==rs.length-1?'#78909c':'#3b4c57';x.lineWidth=1;x.stroke();if(r*s>=18){x.fillStyle='#8b98a5';x.fillText((Math.round(r*10)/10)+' km',cx+r*s*.7071+3,cy-r*s*.7071-3)}});
+ if(j.al>0&&j.al<=R){x.beginPath();x.arc(cx,cy,j.al*s,0,7);x.strokeStyle='#c99a06';x.lineWidth=2;x.stroke()}
+ x.fillStyle='#8b98a5';x.fillText('K',cx+4,cy-rp+14);
+ x.strokeStyle='#ff1744';x.lineWidth=2;x.beginPath();x.moveTo(cx-9,cy);x.lineTo(cx+9,cy);x.moveTo(cx,cy-9);x.lineTo(cx,cy+9);x.stroke();
+ const fade=a=>{if(!j.maxAge||a<=0)return 1;const f=a/j.maxAge;return f<=.25?1:f>=1?80/255:(255-175*(f-.25)/.75)/255};
+ const colOf=st=>st.in?'#ffc107':st.mov?'#4fc3f7':'#e6edf3',pts=[];let out=0;
+ for(const st of j.st){const p=P(st.lat,st.lon);if(Math.hypot(p[0]-cx,p[1]-cy)>rp+4){out++;continue}pts.push({st,x:p[0],y:p[1],w:x.measureText(st.call).width+2,h:15})}
+ for(const o of pts){const st=o.st;x.globalAlpha=fade(st.age);x.strokeStyle=x.fillStyle=colOf(st);
+  if(st.crs>=1&&st.crs<=360&&(st.mov||st.spd>0)){const a=st.crs*Math.PI/180,tx=o.x+Math.sin(a)*16,ty=o.y-Math.cos(a)*16;x.lineWidth=1.5;x.beginPath();x.moveTo(o.x,o.y);x.lineTo(tx,ty);
+   for(const d of[a+Math.PI-.52,a+Math.PI+.52]){x.moveTo(tx,ty);x.lineTo(tx+Math.sin(d)*5,ty-Math.cos(d)*5)}x.stroke()}
+  x.beginPath();x.arc(o.x,o.y,3.5,0,7);x.fill();if(st.in){x.lineWidth=1.5;x.beginPath();x.arc(o.x,o.y,6,0,7);x.stroke()}}
+ const ov=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h,placed=[];
+ pts.forEach((o,i)=>{const g=5,w=o.w,h=o.h,X=o.x,Y=o.y,cand=[[X+g,Y-h/2],[X-g-w,Y-h/2],[X-w/2,Y-g-h],[X-w/2,Y+g],[X+g,Y-g-h+2],[X+g,Y+g-2],[X-g-w,Y-g-h+2],[X-g-w,Y+g-2]];
+  for(const [bx,by] of cand){const b={x:bx,y:by,w,h};if(bx<0||by<0||bx+w>W||by+h>H||placed.some(p=>ov(b,p))||pts.some((q,k)=>k!=i&&ov(b,{x:q.x-4,y:q.y-4,w:9,h:9})))continue;
+   placed.push(b);x.globalAlpha=1;x.fillStyle='#0d1824';x.fillRect(b.x,b.y,w,h);x.globalAlpha=fade(o.st.age);x.fillStyle=colOf(o.st);x.fillText(o.st.call,b.x+1,b.y+12);break}});
+ x.globalAlpha=1;
+ $('aminfo').innerHTML='Merkez '+esc(j.loc)+' (artı) · halkalar '+rs.map(r=>Math.round(r*10)/10).join(' / ')+' km (dış halka = filtre yarıçapı) · <span style="color:#c99a06">sarı halka</span>: alarm '+(j.al?j.al+' km'+(j.al>R?' (harita dışı)':''):'kapalı')+' · mavi: hareketli, beyaz: sabit, soluk: eski · '+pts.length+' istasyon'+(out?' (+'+out+' halka dışı)':'')+' · '
+  +(cov==0?'<span style="color:var(--poor)">Bu bölge için kıyı verisi yok</span>':cov==1?'<span style="color:#c99a06">Kıyı verisi kısmi</span> (Natural Earth 1:10m)':'Kıyı: Natural Earth 1:10m (kamu malı)')}
 async function loadNotify(){const j=await get('/api/notify');
  $('nfl').innerHTML=j.items.map(n=>'<div>'+hmL(n.t)+' TA · <b>'+esc(n.kind)+'</b> · '+esc(n.text)+(n.quiet?' <span class="dim">(sessiz)</span>':'')+'</div>').join('')||'Bildirim yok'}
 function cur(){return document.querySelector('nav button.on').dataset.t}

@@ -28,10 +28,13 @@
 #include "dispset.h"
 #include "battery_mon.h"
 #include "graymap.h"
+#include "cat480.h"
+#include "cat.h"
 #include "satpass.h"
 #include "aprs.h"
 #include "sat.h"
 #include "aprs_is.h"
+#include "aprsmap.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -234,6 +237,29 @@ static void hLandmask() {
     s_srv->send(200, "application/octet-stream", "");
     s_srv->sendContent((const char *)gmMaskRowOfs, ofsLen);   // ESP32 little-endian
     s_srv->sendContent((const char *)gmMaskRle, rleLen);
+}
+
+// ---------------------------------------------------------------------
+//  GET /api/coast  -> ikili (little-endian), APRS haritası kıyı verisi
+//  (lib/aprsmap; Natural Earth 1:10m, kamu malı). Tarayıcı önbelleğe alır.
+//  Başlık 44 B: "CST1", int32 enlemMin, enlemMax, boylamMin, boylamMax (1e-5°),
+//  int32 q0Lat, q0Lon, unitE5, uint32 nLines, nPoints, streamLen;
+//  ardından uint32 lineOfs[nLines+1] ve akış (biçim: aprsmap.h).
+// ---------------------------------------------------------------------
+static void hCoast() {
+    const AmCoastSet &c = amCoast;
+    uint8_t h[44];
+    const uint32_t v[10] = {(uint32_t)c.latMinE5, (uint32_t)c.latMaxE5, (uint32_t)c.lonMinE5, (uint32_t)c.lonMaxE5,
+                            (uint32_t)c.q0Lat, (uint32_t)c.q0Lon, (uint32_t)c.unitE5, c.nLines, c.nPoints, c.streamLen};
+    memcpy(h, "CST1", 4);
+    memcpy(h + 4, v, sizeof(v));                                // ESP32 little-endian
+    const size_t ofsLen = ((size_t)c.nLines + 1) * 4;
+    s_srv->sendHeader("Cache-Control", "max-age=86400");
+    s_srv->setContentLength(sizeof(h) + ofsLen + c.streamLen);
+    s_srv->send(200, "application/octet-stream", "");
+    s_srv->sendContent((const char *)h, sizeof(h));
+    s_srv->sendContent((const char *)c.lineOfs, ofsLen);
+    s_srv->sendContent((const char *)c.stream, c.streamLen);
 }
 
 // ---------------------------------------------------------------------
@@ -484,6 +510,17 @@ static void putSettings(JsonW &w, const Settings &s) {
     snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.nfQE / 60), (unsigned)(s.nfQE % 60));
     jwKStr(w, "nfQE", hm);
     jwKBool(w, "nfBlink", s.nfBlink);
+    // 2026-12-06: CAT (TS-480). QSY web'den yapılmaz (yalnız ekranda, onaylı).
+    jwKBool(w, "catOn", s.catOn);
+    jwKInt(w, "catBaud", (long)s.catBaud);
+    jwKBool(w, "catWarn", s.catWarn);
+    CatView cv;
+    if (catCopyView(&cv)) {
+        jwKStr(w, "catState", CAT_STATE_TXT[cv.state < 4 ? cv.state : 0]);
+        jwKInt(w, "catHz", cv.state == CATS_OK && cv.haveSt ? (long)cv.st.hz : 0);
+        jwKStr(w, "catMode", cv.state == CATS_OK && cv.haveSt ? catModeName(cv.st.mode) : "");
+        jwKInt(w, "catId", cv.id);
+    }
 }
 
 // Tam sayı alanı: yalnız rakam (en çok 10), [lo, hi] aralığında
@@ -663,6 +700,20 @@ static void hSettingsPost() {
     }
     if ((v = argStr("nfBlink")).length()) {
         if (!parseOnOff(v, &s.nfBlink)) { sendErr(400, "nfBlink 0/1 olmalı"); return; }
+    }
+    if ((v = argStr("catOn")).length()) {
+        if (!parseOnOff(v, &s.catOn)) { sendErr(400, "catOn 0/1 olmalı"); return; }
+    }
+    if ((v = argStr("catBaud")).length()) {
+        long long b;
+        if (!parseUIntRange(v, 1, 1000000, &b) || !catBaudValid((uint32_t)b)) {
+            sendErr(400, "catBaud 4800, 9600, 19200, 38400, 57600 ya da 115200 olmalı");
+            return;
+        }
+        s.catBaud = (uint32_t)b;
+    }
+    if ((v = argStr("catWarn")).length()) {   // kapatma onayı sayfada (confirm)
+        if (!parseOnOff(v, &s.catWarn)) { sendErr(400, "catWarn 0/1 olmalı"); return; }
     }
     if ((v = argStr("newpass")).length()) {
         if (v.length() < 4 || v.length() >= sizeof(s.webPass)) { sendErr(400, "yeni şifre 4-32 karakter olmalı"); return; }
@@ -854,6 +905,15 @@ static void hAprs() {
     jwKInt(w, "parsed", (long)v->parsed);
     jwKInt(w, "rad", s.aprsRad);
     jwKInt(w, "al", s.aprsAl);
+    jwKInt(w, "maxAge", (long)s.aprsAge * 60);
+    {
+        double mlat = 0, mlon = 0;
+        bool ok = stationLatLon(s, mlat, mlon);
+        jwKBool(w, "posOk", ok);
+        jwKNum(w, "myLat", mlat, 4);
+        jwKNum(w, "myLon", mlon, 4);
+        jwKStr(w, "loc", s.locator);
+    }
     jwKInt(w, "count", n);
     jwKey(w, "st");
     jwArrOpen(w);
@@ -921,6 +981,7 @@ static void setupRoutes() {
     s_srv->on("/api/state", HTTP_GET, hState);
     s_srv->on("/api/solar", HTTP_GET, hSolar);
     s_srv->on("/api/landmask", HTTP_GET, hLandmask);
+    s_srv->on("/api/coast", HTTP_GET, hCoast);
     s_srv->on("/api/weather", HTTP_GET, hWeather);
     s_srv->on("/api/spots", HTTP_GET, hSpots);
     s_srv->on("/api/bandplan", HTTP_GET, hBandplan);

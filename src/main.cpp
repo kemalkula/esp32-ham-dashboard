@@ -18,6 +18,7 @@
 #include "wifi_store.h"
 #include "splash.h"
 #include "web.h"
+#include "cat.h"
 
 #define SPLASH_MS 2500   // açılış bayrağı süresi (ağ görevleri bu sırada başlar)
 
@@ -49,6 +50,7 @@ void setup() {
 
     netStart();                           // Wi-Fi/NTP/solar/cluster arka planda başlar
     webStart();                           // web görevi Wi-Fi bağlanınca dinlemeye başlar
+    catStart();                           // CAT (TS-480): ayarda kapalıysa UART açılmaz
 
     lvglLock();
     lv_obj_t *mainScr = uiCreate();       // ana arayüz arka planda (ayrı ekran) kurulur

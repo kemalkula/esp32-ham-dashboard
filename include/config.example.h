@@ -93,3 +93,14 @@
 // kullanır (CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC); bir HTTPS oturumu ~35-40 KB
 // dahili RAM yer. Ekranda HTTPS çekimi sırasında titreme görülürse 0 yapın.
 #define TLS_BUFFERS_IN_PSRAM 1
+
+// ---------------- CAT kontrolü (Kenwood TS-480), varsayılan KAPALI ----------------
+// AYARLAR > "CAT (TS-480)" açılana kadar UART hiç açılmaz. Gönderilen komutlar
+// yalnız okuma + FA (frekans) + MD (mod); yayına geçirme (TX), güç, anten,
+// menü komutu GÖNDERİLMEZ (lib/cat480 izin listesi). Kartta serbest UART ucu
+// yok: varsayılan uçlar RS485 alıcı-vericisinin (U7, SP3485) uçlarıdır; U7
+// sökülmeden bağlamayın. TS-480'in RS-232 hattı ±12 V'tur: arada MAX3232 gibi
+// bir seviye dönüştürücü gerekir. Ayrıntı: README "CAT kontrolü".
+#define CAT_UART_NUM        1     // UART1
+#define CAT_RX_PIN          15    // ESP RX  <- MAX3232 R1OUT (U7 pin 1 RO pedi)
+#define CAT_TX_PIN          16    // ESP TX  -> MAX3232 T1IN  (U7 pin 4 DI pedi)

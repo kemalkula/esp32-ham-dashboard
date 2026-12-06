@@ -39,6 +39,8 @@ Bu projenin kodu **MIT lisansı** ile dağıtılır (bkz. [LICENSE](LICENSE)). K
 | [Montserrat](https://github.com/JulietaUla/Montserrat) fontu | SIL Open Font License 1.1 | `src/fonts/` (lv_font_conv ile üretildi) |
 | FontAwesome simgeleri (LVGL kopyası) | SIL OFL 1.1 | Font içindeki simgeler |
 | [Natural Earth](https://www.naturalearthdata.com/) 1:110m | Kamu malı | Gray line harita maskesi |
+| [Natural Earth](https://www.naturalearthdata.com/) 1:10m coastline | Kamu malı | APRS haritası kıyı çizgisi (`tools/gen_coast.py`) |
+| [Hamlib](https://github.com/Hamlib/Hamlib) `rigs/kenwood/kenwood.c`, `ts480.c` | LGPL-2.1 (yalnız okundu, kod alınmadı) | TS-480 CAT komut biçimlerinin doğrulanması (`lib/cat480`) |
 | [Open-Meteo](https://open-meteo.com/) | Veri CC BY 4.0, ücretsiz API yalnız ticari olmayan kullanım | Hava durumu (atıf ekranda) |
 | [hamqsl.com](https://www.hamqsl.com/) (N0NBH) | Kamuya açık XML | Güneş ve yayılım verisi |
 | [Celestrak](https://celestrak.org/) | Kamuya açık GP verisi | Uydu TLE'leri |
@@ -107,7 +109,7 @@ Zamanlama (resmi örnek): PCLK 16 MHz, HSYNC pulse 4 / back porch 8 / front porc
 | Öğe | GPIO |
 |---|---|
 | TF kart SPI | MOSI 11, CLK 12, MISO 13, CS = EXIO4 |
-| RS485 | RX 15, TX 16 (UART1) |
+| RS485 | RX 15, TX 16 (UART1); CAT (TS-480) için kullanılabilir, U7 sökülerek: bkz. "CAT kontrolü" |
 | CAN (TWAI) | RX 19, TX 20 (USB_SEL = HIGH iken) |
 
 ESP32-S3 hatırlatmaları: GPIO'lar 3.3 V'tur, 5 V sinyal doğrudan bağlanmaz. GPIO0, 3, 45, 46 strapping pinleridir ve bu kartta ekrana ayrılmıştır; boşta pin pek kalmaz. Wi-Fi açıkken ADC2 kullanılamaz.
@@ -194,9 +196,14 @@ telsiz-panosu/
 ├─ lib/satpass/            uydu kataloğu, TLE ayrıştırma/sağlama, geçiş arama, GEO az/el, hatırlatma; satlook = SGP4 sarmalayıcı
 ├─ lib/aprs/               APRS-IS satırı çözümleyici (sıkıştırılmamış, sıkıştırılmış, Mic-E, nesne/öğe, üçüncü taraf),
 │                          istasyon tablosu, yaklaşma alarmı kararı, izleme listesi, giriş satırı
+├─ lib/aprsmap/            APRS haritası: azimuthal equidistant izdüşüm, ölçek/halkalar, kıyı verisi (Natural Earth 1:10m,
+│                          üretilmiş), kırpma ve RGB565 çizim, etiket çakışma önleme, soluklaşma, zamanlama
+├─ lib/cat480/             Kenwood TS-480 CAT: komut izin listesi (tek kapı), komut üretici, ';' akış çözücü,
+│                          IF/FA/MD/ID çözümü, QSY bant planı uyarısı, spot -> mod önerisi
 ├─ lib/notify/             ortak bildirim halkası, gece sessiz kararı, tekrar bekleme (cooldown), UTF-8 kısaltma
 ├─ tools/gen_fonts.ps1     Türkçe fontları üretir (lv_font_conv)
 ├─ tools/gen_cty.py        cty.dat -> lib/ctydb/src/cty_data.cpp
+├─ tools/gen_coast.py      Natural Earth 1:10m coastline -> lib/aprsmap/src/coast_data.cpp (bölge kırpma, sadeleştirme)
 ├─ tools/gen_landmask.py   Natural Earth 1:110m land -> lib/graymap/src/landmask_data.cpp (yalnız Python stdlib)
 ├─ test/
 │  ├─ fixtures/            gerçek hamqsl solarxml.php (2026-12-04) ve Open-Meteo (2026-12-05) yanıtları
@@ -215,6 +222,8 @@ telsiz-panosu/
 │  ├─ test_graymap/        maske noktaları (Edirne/Ankara kara, Karadeniz/Atlantik deniz), güneş konumu, renk, zamanlama
 │  ├─ test_satpass/        TLE sağlama/epoch/yanıt, geçiş arama, GEO açıları; SGP4 ile ISS ve Türksat 4A (fixtures/celestrak_tle_2026-12-06.txt)
 │  ├─ test_aprs/           APRS101 örnek paketleri, Mic-E, sıkıştırılmış, tablo, alarm kuralları
+│  ├─ test_cat480/         izin listesi (TX/PS/PC/AN/EX/AI reddi, kaba kuvvet), akış sınırları/taşma, IF/FA/MD/ID, QSY uyarısı
+│  ├─ test_aprsmap/        izdüşüm (hamcalc ile), halkalar, kapsama, kırpma/çizim taşması, kıyı verisi, etiketler
 │  └─ test_notify/         halka, sessiz aralık, cooldown, UTF-8 kısaltma
 └─ src/
    ├─ main.cpp             setup/loop, LVGL döngüsü
@@ -228,6 +237,7 @@ telsiz-panosu/
    ├─ web_page.h           tek sayfalık web arayüzü (HTML/CSS/JS, flash'ta)
    ├─ splash.h/.cpp        açılış ekranı: solda bayrak, sağda çağrı işareti / ad soyad / e-posta
    ├─ sat.h/.cpp           uydu: TLE deposu (PSRAM), "sat" hesap görevi (PSRAM yığını), hatırlatma
+   ├─ cat.h/.cpp           CAT (TS-480) görevi (PSRAM yığını, UART1, varsayılan kapalı), onaylı QSY kuyruğu
    ├─ aprs_is.h/.cpp       APRS-IS dinleme görevi (PSRAM yığını), istasyon tablosu, yaklaşma alarmı
    ├─ fonts/               Türkçe glifli Montserrat Medium (16/20/24/28 px; 48 px yalnız rakam, A-Z, / ve °)
    │                       + Montserrat Bold (font_trb_48/28: - . / 0-9 : A-Z; font_trb_140: - 0-9 :)
@@ -297,6 +307,9 @@ Görev yerleşimi: LVGL, Arduino `loop()` içinde çekirdek 1'de ve özyinelemel
 | APRS izleme listesi | `aprsWl` | boş (= hepsi) | yalnız web (en çok 63 karakter, A-Z 0-9 - / , boşluk) |
 | Bildirim gece sessiz | `nfQOn`, `nfQS`, `nfQE` | açık, 23:00-07:00 (TA) | AYARLAR → Bildirimler (30 dk adım), web (SS:DD) |
 | Bildirim şeridi yanıp sönsün | `nfBlink` | açık | AYARLAR → Bildirimler, web |
+| CAT (TS-480) açık | `catOn` | **kapalı** | AYARLAR → CAT (TS-480), web |
+| CAT seri hız | `catBaud` | 9600 | AYARLAR → CAT (TS-480), web (4800 ... 115200) |
+| Bant dışı QSY uyarısı | `catWarn` | **açık** | AYARLAR → CAT (TS-480), web (kapatırken onay) |
 
 **Ekran parlaklığı (yazılım karartması — gerçek arka ışık kısma DEĞİL):** bu kartta (ESP32-S3-Touch-LCD-4.3, "B" olmayan) arka ışık, CH422G IO genişleticinin EXIO2 çıkışıyla MP3302 arka ışık sürücüsünün DISP/EN ucuna bağlıdır (Waveshare belgesi: "EXIO2 | DISP | Backlight enable pin") ve yalnız **açık/kapalı** olabilir; PWM ile sürülebilen bir uç yoktur (CH422G'nin çıkışları PWM üretmez; I2C ile hızlı aç/kapa titreşir ve dokunmatikle aynı hattı tıkar, denenmedi). Bu yüzden kaydırıcı, ekranın en üst sistem katmanına (`lv_layer_sys`) konan tıklanamaz, yarı saydam siyah bir örtünün saydamlığını değiştirir: %100'de örtü gizlidir (ek çizim yükü yok), %30'da %70 siyahtır (en düşük değer okunabilir kalsın diye alt sınır). Dokunmalar örtüden geçer; klavye ve ileti kutuları da kararır. **Arka ışık her zaman tam parlaklıkta yanar: güç tüketimi ve ısınma değişmez, gece kör eden parlama yalnız kısmen azalır.** Gerçek kısma isteniyorsa "B" sürümü kart (PWM'li arka ışık) ya da donanım değişikliği gerekir.
 
@@ -472,6 +485,8 @@ Bant planı + test raporu düzeltmeleri sonrası (2026-12-04): `pio run` **SUCCE
 
 **Güneş etiketi + bayrak düzeltmesi + gray line haritası + uydu geçişleri + APRS-IS + bildirimler (2026-12-06, "Sonraki adımlar" 15-19):** aynı ortam + hopperpop/Sgp4 1.0.3, `pio run` **SUCCESS**. Statik RAM 59 620 B (%18.2; önce 58 252 B, +1 368 B: yeni nesne işaretçileri, küçük durum değişkenleri; büyük çalışma dizileri PSRAM'e taşındı), Flash 1 830 035 B (%27.9; önce 1 740 823 B, +89 212 B: SGP4 kütüphanesi, kara maskesi 3.4 KB, lib/aprs, lib/satpass, lib/graymap, lib/notify, iki sekme, web eklemeleri). Kendi kaynak dosyalarımızda derleyici uyarısı yok. `src/board.cpp` **değişmedi**. Dinamik PSRAM: harita tamponu 300 KB + bağlam 2.6 KB, TLE deposu + görünüm + SGP4 durumları ~30 KB, APRS tablosu ~7.5 KB, sekme metin tamponları ~45 KB, bildirim halkası 2.3 KB; "sat" (8 KB) ve "aprs" (6 KB) görev yığınları PSRAM'de, bu görevler NVS/flash'a yazmaz. **Dahili RAM tahmini:** yeni görevler ve tamponlar dahili RAM kullanmaz; ama UYDU/APRS sekmeleri, yeni ayar bölümleri ve şerit ~80 LVGL nesnesi ekledi. 4 KB altı ayırmalar dahili RAM'e düştüğü için bu, tahminen **10-15 KB** demek; APRS TCP soketi açıkken lwIP birkaç KB daha kullanır. Kartta en düşük değer 47 KB'ın altına düşerse `include/lv_conf.h` `LVGL_OBJ_IN_PSRAM 1` yapın: tüm LVGL nesneleri PSRAM'e gider (derlendi, kartta denenmedi). MSVC birim testleri: önceki gruplar + **`test_graymap` 7, `test_satpass` 8 (SGP4 dahil), `test_aprs` 8, `test_notify` 5 (yeni)**, `test_misc` bayrak referans testleri, `test_font_klavye` sekme/güneş satırı genişliği: **322 koşu (ASan dahil), 0 hata**. Kartta çalıştırılmadı.
 
+**APRS haritası + CAT kontrolü, Kenwood TS-480 (2026-12-06, "Sonraki adımlar" 20 ve 1):** aynı ortam, `pio run` **SUCCESS**. Yalnız APRS haritasıyla: statik RAM 59 828 B (%18.3; önce 59 620 B, +208 B), Flash 1 865 547 B (%28.5; +35 512 B: `aprsmap.cpp` 6,9 KB, kıyı verisi 13,6 KB, harita arayüzü, web). CAT eklenince: statik RAM **60 292 B** (%18.4; +464 B: CAT nesne işaretçileri, `CatView` kopyası, akış tamponu), Flash **1 876 911 B** (%28.6; +11 364 B: `cat.cpp` 3,6 KB, `cat480.cpp` 2,5 KB, UART sürücüsü bağlantısı, arayüz ve web). Kendi kaynak dosyalarımızda derleyici uyarısı yok (yalnız LVGL başlığındaki eski uyarı). `src/board.cpp` ve `include/lv_conf.h` (`LVGL_OBJ_IN_PSRAM 1`) **değişmedi**. Dinamik: harita tuvali 278 080 B + çalışma alanı ~2 KB PSRAM (harita ilk açıldığında); `CatView` ~150 B ve "cat" görev yığını 4 KB PSRAM'de; CAT açıkken UART1 sürücüsü (256 B alma tamponu + kuyruk) ~1 KB dahili RAM. **Dahili RAM tahmini:** açılıştaki `[MEM] ... en dusuk` bu işlerden önce ~121 KB'tı; CAT kapalıyken (varsayılan) yeni LVGL nesneleri PSRAM'de olduğu için en çok 1-2 KB, CAT açıkken ~1 KB daha düşmesi beklenir (~118 KB). 90 KB sınırının çok üstünde; **kartta ölçülmedi** (test listesi 131 ve 145). MSVC birim testleri: önceki gruplar + **`test_aprsmap` 11, `test_cat480` 12 (yeni)**, ikisi de AddressSanitizer ile de: **375 koşu, 0 hata**. Kartta çalıştırılmadı.
+
 ### Font ve ülke tablosu üretimi
 
 ```powershell
@@ -509,9 +524,9 @@ Bunun için PATH'te `gcc`/`g++` olmalı (ör. MSYS2 UCRT64 veya w64devkit). Derl
 - **Başlık:** çağrı işareti (28 px) + lokatör (20 px, taban çizgisi hizalı), saat (SAAT sekmesinde görünüme göre gizli / TA / UTC, diğer sekmelerde UTC), pil (ölçüm açıksa), Wi-Fi ve DXC durumu (yeşil, sarı veya kırmızı).
 - **SAAT:** büyük UTC ve TA (UTC+3) saati (kalın 48 px font; bir bloğa dokununca yalnız o saat kalın 140 px, tekrar dokununca iki saat — seçim NVS'te), gün adı ve tarih, yılın kaçıncı günü, NTP durumu. Altında istasyon lokatörü için **gün doğuşu/batışı** (TA ve UTC) ve **GÜNDÜZ / GRAY LINE / GECE** durumu (güneş yüksekliği -6°..+6° arası gray line) ile anlık güneş yüksekliği. Altta **hava durumu paneli** (eski bant planı şeridinin yeri; 760 x 124 px, tüm satırlar sabit konumda, kırpılma yok): solda hava ikonu (2026-12-06) ve büyük anlık sıcaklık, hava durumu (WMO kodundan kısa Türkçe metin: Açık, Az bulutlu, Parçalı bulutlu, Kapalı, Sis, Çisenti, Yağmur, Sağanak, Kar, Gök gürültülü ...; renkli: sarı açık, gri bulutlu, mavi yağmur, beyaz kar, mor fırtına) ve hissedilen sıcaklık; ortada bugünün en düşük / en yüksek sıcaklığı, bugünkü en yüksek yağış olasılığı, rüzgar (km/s ve Türkçe 8 yönlü pusula: K, KD, D, GD, G, GB, B, KB; rüzgarın geldiği yön), nem ve basınç (hPa, deniz seviyesi); sağda sonraki 4 x 3 saat (saat, sıcaklık, yağış olasılığı, küçük hava ikonu; 2026-12-06 öncesi renk çubuğu); en altta son güncelleme saati ve "Kaynak: Open-Meteo (CC BY 4.0)" atfı. Veri 15 dk'da bir yenilenir; çekim başarısız olursa son veri kalır ve alt satır kırmızıyla "Güncellenemedi: ... · son veri SS:DD" yazar, hiç veri yoksa "Hava durumu alınamadı: ...". 1 saatten eski veride "(eski)" eklenir. Konum AYARLAR'daki lokatörden (KN41GX ≈ 41.98 K, 28.54 D); lokatör değişince hava durumu hemen yenilenir.
 - **UYDU (2026-12-06):** 24 saatlik geçiş listesi, Türk GEO uyduları için çanak yönü; bkz. "Uydu geçişleri".
-- **APRS (2026-12-06):** yakındaki APRS istasyonları (yalnız dinleme, varsayılan kapalı); bkz. "APRS-IS ve bildirimler".
+- **APRS (2026-12-06):** yakındaki APRS istasyonları (yalnız dinleme, varsayılan kapalı); bkz. "APRS-IS ve bildirimler". **Harita / Liste** düğmesiyle lokatöre göre ortalanmış harita; bkz. "APRS haritası".
 - **YAYILIM:** 2026-12-06'dan beri solda gray line haritası, kutucuklar sağda dikey sütunda (bkz. "Gray line haritası"). SFI, SN, A, K, X-ray kutuları (renk kodlu; hamqsl sayı yerine "No Report" gibi bir metin gönderirse kutu gri `--` gösterir, gerçek 0 değeri renkli `0` kalır), 80-40 / 30-20 / 17-15 / 12-10 m için gündüz ve gece bant durumu (Good yeşil, Fair sarı, Poor kırmızı), veri zamanı ve hata durumu.
-- **DX CLUSTER:** bant filtresi (HEPSİ, 160...6, 4, 2 m, 70 cm), **çağrı işareti filtresi** (alt dize, ekran klavyesi), **mod filtresi** (HEPSİ / CW / SSB / DİJİTAL / FT8; FT8 = yorumda FT8 ya da FT8 frekansının ±3 kHz'i, DİJİTAL FT8'i de kapsar); üç filtre VE ile birleşir. Tablo: UTC, kHz, DX, **ÜLKE** (cty.dat öneki), **YÖN/MESAFE** (KN41GX'ten büyük daire, ör. `37° 2150km`; spot yorumunda lokatör varsa o kullanılır), SEG, spotter, yorum. SEG, spot frekansının IARU R1 bant planındaki segmentidir: `CW`, `DIG` (dar bant/dijital), `SSB` (tüm modlar, ses segmenti), `ALL`, `BCN` (beacon), `SAT`, `FM`, `RPT` (röle), `ATV`, `GRD` (koruma kanalı); planda karşılığı yoksa boş. Not: FT8 7.074 R1 planında SSB segmentine düşer, tabloda bu yüzden `SSB` görünür. En yeni spot üstte durur, son 60 spot tutulur; tablo yeni spot geldikçe en çok saniyede bir yenilenir. Bağlantı koparsa 5 s'den 120 s'ye kadar artan aralıklarla yeniden bağlanır.
+- **DX CLUSTER:** bant filtresi (HEPSİ, 160...6, 4, 2 m, 70 cm), **çağrı işareti filtresi** (alt dize, ekran klavyesi), **mod filtresi** (HEPSİ / CW / SSB / DİJİTAL / FT8; FT8 = yorumda FT8 ya da FT8 frekansının ±3 kHz'i, DİJİTAL FT8'i de kapsar); üç filtre VE ile birleşir. Tablo: UTC, kHz, DX, **ÜLKE** (cty.dat öneki), **YÖN/MESAFE** (KN41GX'ten büyük daire, ör. `37° 2150km`; spot yorumunda lokatör varsa o kullanılır), SEG, spotter, yorum. SEG, spot frekansının IARU R1 bant planındaki segmentidir: `CW`, `DIG` (dar bant/dijital), `SSB` (tüm modlar, ses segmenti), `ALL`, `BCN` (beacon), `SAT`, `FM`, `RPT` (röle), `ATV`, `GRD` (koruma kanalı); planda karşılığı yoksa boş. Not: FT8 7.074 R1 planında SSB segmentine düşer, tabloda bu yüzden `SSB` görünür. En yeni spot üstte durur, son 60 spot tutulur; tablo yeni spot geldikçe en çok saniyede bir yenilenir. Bağlantı koparsa 5 s'den 120 s'ye kadar artan aralıklarla yeniden bağlanır. **CAT açıkken (2026-12-06):** filtrelerin altında telsizin frekansı, modu ve bant planı segmenti (TR durumu ile) görünür; bir spota dokununca Evet/Hayır onaylı QSY penceresi açılır (bkz. "CAT kontrolü").
 - **BANT PLANI:** üstte bant düğmeleri (160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6, 2m, 70cm; açılışta 20 seçili), altında seçili bandın kaydırılabilir segment tablosu: MHz aralığı, en büyük bant genişliği (BW; `-` = belirtilmemiş/sınırsız), tür etiketi ve kullanım (CW, dar bant dijital, SSB, beacon, uydu, röle giriş/çıkış, aktivite merkezleri). Üstteki bilgi satırında bant sınırları, SSB yan bandı (`lib/bandplan` `bpSsbSideband`: 10 MHz altı LSB, üstü USB, 60 m USB, 30 m ve 630 m `yok`; web'de `/api/bandplan?band=..` `ssb` alanı) ve o bandın FT8 frekansı yer alır.
 - **AYARLAR** (kaydırılabilir): "İstasyon ve operatör" grubu — çağrı/lokatör, hemen altında ad soyad/e-posta (açılış ekranı), altında cluster girişi/sunucusu/port ve tek Kaydet (Türkçe Q ekran klavyesi); ekran parlaklığı (yazılım karartması), otomatik gezinme anahtarı ve süresi, kayıtlı Wi-Fi ağları (SSID, son RSSI, onaylı silme, yeni ağ ekleme), web paneli adresi ve şifre değiştirme, durum (Wi-Fi/IP/RSSI, boş RAM), kurulum portalı, cluster'a yeniden bağlanma ve yeniden başlatma (Evet/Hayır onaylı).
 - **Başlık DXC durumu:** yeşil `DXC` = spot ya da cluster istemi/karşılaması görüldü (oturum açık); sarı `DXC` = bağlanıyor/giriş; sarı `DXC LOGIN?` = giriş gönderildi ama 15 sn içinde cluster ne spot ne istem gönderdi (çağrı işareti reddedilmiş olabilir); kırmızı = bağlantı yok.
@@ -576,6 +591,74 @@ Doğrulama: `test_satpass` SGP4 ile Türksat 4A için az 160,30° / el 39,64°, 
 - **Ortak bildirim (`lib/notify`, `notifyPost`):** son 20 bildirim PSRAM'de. Sessiz olmayan yeni bildirimde: ekran koruyucu açıksa ekran uyanır, üstte 30 sn mavi şerit (dokununca kapanır), `nfBlink` açıksa çerçeve ilk 10 sn yanıp söner. Gece sessiz aralığında (`nfQOn`, `nfQS`–`nfQE`, varsayılan 23:00–07:00 TA) bildirim yalnız listeye yazılır. Web → Saat sekmesinde "Son bildirimler". AYARLAR'daki "Deneme bildirimi" düğmesi şeridi denemek içindir.
 - **Uydu hatırlatması** da aynı altyapıyı kullanır: hatırlatması açık uydunun geçişinden `satRmin` dk önce bir kez ("ISS 5 dk sonra: 14:05 KB'den, tepe 47° G").
 - Buzzer yok (ikinci aşama).
+
+## APRS haritası
+
+- **Görünüm:** APRS sekmesinde sağ üstteki **Harita / Liste** düğmesi (seçim RAM'de, açılışta liste). Solda 440×316 tuval, sağda açıklama paneli (halkalar, alarm yarıçapı, renkler, istasyon sayısı, en yakın 4 istasyon, çizim saati, kıyı verisi durumu).
+- **İzdüşüm:** merkezden eşit uzaklıklı (azimuthal equidistant), merkez lokatörün merkezi (kırmızı artı), kuzey yukarı ("K"). Haritadaki her nokta merkezden gerçek büyük daire mesafesi ve kerterizinde (küre R = 6371 km, `lib/hamcalc` ile aynı; test: 400 rastgele noktada fark < 50 m + %0,01 ve < 0,1°).
+- **Ölçek ve halkalar:** dış halka = APRS-IS `r/` filtre yarıçapı (`aprsRad`, 150 px). İç halkalar R/4 ve R/2'nin altındaki en yakın 1-2-2,5-5 değerleri (ör. 50 km → 10 / 25 / 50; 100 km → 25 / 50 / 100; 500 km → 100 / 250 / 500). Alarm yarıçapı (`aprsAl`) sarı halka; dış halkadan büyükse çizilmez ("harita dışı" yazar).
+- **İstasyonlar:** nokta + çağrı etiketi. Sarı = alarm yarıçapı içinde (çevresinde halka), mavi = hareketli, beyaz = sabit. Hareketli ve rotası bilinen istasyonda 16 px'lik yön oku. Eski paketler soluk: `aprsAge` süresinin ilk %25'inde tam parlak, sonra doğrusal olarak ~%30'a iner. Etiket çakışma önleme: en yakın istasyon önce, 8 aday konum (sağ, sol, üst, alt, çaprazlar); başka etiket ya da noktayla çakışmayan ilk konum; hiçbiri yoksa yalnız nokta. Dış halkanın dışındaki (ör. yarıçap küçültülünce eskiden kalan) istasyonlar çizilmez, sayısı panelde yazılır.
+- **Kıyı çizgisi (vektör):** Natural Earth 1:10m coastline (kamu malı). Kaynak dosya: GitHub `nvkelso/natural-earth-vector` master, `geojson/ne_10m_coastline.geojson` (10 110 735 B), VERSION 5.2.0-pre, SHA-256 `6f75ae0e0de157b14946e2255eb1f5486d9a13819032e26d4610852d296788f6`, indirme 2026-12-06. `tools/gen_coast.py` (yalnız Python standart kütüphanesi) sabit bir bölgeyi kırpar: merkez 41,98°K 28,54°D, 520 km'lik dairenin kutusu (enlem 37,30…46,66, boylam 21,73…35,35); Liang-Barsky kırpma, Douglas-Peucker 10 m, 0,00025° nicemleme, fark kodlaması (int8, sığmazsa kaçış + int16). Sonuç: 44 çizgi, 5 349 nokta, **13 556 B** (`lib/aprsmap/src/coast_data.cpp`). Ham dosya depoda yok; yeniden üretmek için:
+  ```powershell
+  python tools/gen_coast.py --download          # ya da: python tools/gen_coast.py <yerel ne_10m_coastline.geojson>
+  python tools/gen_coast.py <dosya> --stats     # yalnız boyut; --ascii kaba önizleme
+  python tools/gen_coast.py <dosya> --center=39.9,32.8 --radius=520   # başka bölge için
+  ```
+  `--radius=900 --unit=40` ile kutu 900 km'ye çıkar (~27 KB).
+- **Bölge dışı:** kıyı verisi sabit bir bölge için üretilir. Lokatör bu kutunun **dışındaysa** harita kıyısız çizilir ve panelde **"Bu bölge için kıyı verisi yok"** yazar (web'de de). Merkez içeride ama daire kutudan taşıyorsa kıyı çizilir, panelde "Kıyı verisi kısmi" yazar. Lokatör geçersizse merkez 0,0 olur, kıyı çizilmez. Çökme/yanlış çizim yok: kod çözücü ofset ve akış sınırlarını denetler (test: kesik/bozuk veri).
+- **Çizim ve zamanlama:** LVGL görevinde, 250 ms'lik `uiTick` başına bir dilim: zemin (3 dilim, halka içi koyu lacivert), kıyı (dilim başına 1 200 nokta; satır kutusu dairenin kutusuyla kesişmeyen çizgiler atlanır), halkalar + istasyonlar + etiketler (1 dilim). Toplam ~1-1,5 sn. Yalnız APRS sekmesi + harita görünümü açık ve ekran açıkken çizilir. Yeni paket gelirse **en çok 15 sn'de bir**, veri gelmezse dakikada bir (soluklaşma), görünüm açılınca ya da ayar değişince 2 sn içinde.
+- **Bellek:** tuval 440×316×2 = 278 080 B + çalışma alanı ~2 KB **PSRAM**'de, harita görünümü ilk açıldığında ayrılır (ayrılamazsa panelde "PSRAM ayrılamadı", liste çalışır). Dahili RAM'e statik ek ~200 B; yeni LVGL nesneleri (panel, 2 etiket, düğme, tuval) `LVGL_OBJ_IN_PSRAM 1` ile PSRAM'de. Flash: `aprsmap.cpp` 6,9 KB + kıyı verisi 13,6 KB.
+- **Web:** APRS sekmesinde aynı harita (560×560 canvas, tarayıcı çizer). Kıyı verisi `GET /api/coast` (ikili, 13 248 B, `Cache-Control: max-age=86400`; başlık "CST1" + kutu/orijin/birim + satır ofsetleri + akış), istasyonlar `GET /api/aprs` (yeni alanlar `myLat`, `myLon`, `posOk`, `loc`, `maxAge`). 10 sn'de bir yenilenir. İzdüşüm, halka ve kapsama hesabı cihazla aynı (Node ile çapraz denendi: 5 349 nokta, aynı halkalar).
+- **Saf hesap:** `lib/aprsmap` (Arduino'suz), test `test/test_aprsmap` (12 test, MSVC + ASan; uçtan uca yön testi: kıyı ayna görüntüsü değil).
+
+## CAT kontrolü (Kenwood TS-480)
+
+"Sonraki adımlar" 1 (2026-12-06). Telsizin frekansı/modu ekranda, DX spotuna dokununca **onaylı QSY**. Varsayılan **KAPALI**.
+
+> TS-480'in RS-232 hattı ±12 V seviyesindedir; bu gerilim telsizin kendi beslemesinden gelir. ESP32'nin 3,3 V UART uçlarına doğrudan bağlanmaz, arada MAX3232 gibi bir seviye dönüştürücü gerekir. **Test edilmedi:** Bu bağlantı gerçek bir TS-480 ve seviye dönüştürücüyle denenmedi.
+
+**Güvenlik kuralı (değişmez):**
+- Telsize giden her komut `lib/cat480` `catCmdAllowed()` izin listesinden geçer; UART'a yazan tek fonksiyon (`src/cat.cpp` `catSendCmd`) bunu çağırır. Listede **yalnız** okuma komutları `FA;` `MD;` `IF;` `ID;` ve ayar komutları `FA` + 11 hane + `;` ile `MD1;`…`MD7;`, `MD9;` vardır.
+- Yayına geçirme (`TX`, `TX0/1/2`), `RX`, güç (`PC`), anten (`AN`), menü (`EX`), açma/kapama (`PS`), otomatik bilgi (`AI`), VFO B (`FB`) ve diğer her şey reddedilir; birleştirilmiş komutlar (`FA;TX;`) da. `test_cat480` bunu tek tek ve 26×26 harf × 12 son ek kaba kuvvet taramasıyla doğrular (yalnız 7 komut geçer).
+- Her QSY ekranda **Evet/Hayır** onayıyla yapılır. QSY web panelinden yapılamaz.
+
+**Bant dışı frekans (kullanıcı kararı, 2026-12-06):** FA/MD hiçbir frekans için **engellenmez**; Türkiye'de yasak olan bazı frekanslar başka ülkelerde yasal olabilir. Onay penceresi her QSY'de gelir; hedef kurala uymuyorsa pencerede ayrıca bir uyarı satırı görünür:
+
+**Yayındayken QSY yok (2026-12-06, bağımsız test bulgusu):** QSY öncesi `IF;` ile durum okunur; telsiz elle PTT ile yayındaysa (IF TX alanı) ya da durum okunamazsa `FA`/`MD` gönderilmez, ekranda "QSY yapılmadı: telsiz yayında" yazar. Böylece süren bir yayın başka bir frekansa kaydırılmaz. Split açıkken `FA` yalnız VFO A'yı değiştirir.
+- IARU R1 amatör bandı içinde ama Türkiye tahsisi dışında (`bpTrAllowedKHz`; ör. 1,900 MHz, 52,5 MHz, 4 m): "Türkiye tahsisi dışında. Bulunduğunuz ülkenin kurallarını kontrol edin."
+- Amatör bant planı dışında (ör. 7,250 MHz, 11 MHz, CB): "Amatör bant dışı. Yayın yapmadan önce yasal durumu kontrol edin."
+- AYARLAR'daki **"Bant dışı QSY uyarısı"** anahtarı (varsayılan AÇIK, NVS `catWarn`) kapatılırsa bu satırlar gösterilmez, onay penceresi yine gelir. Kapatırken bir kez Evet/Hayır sorulur: "Uyarılar kapatılacak. Telsizin hangi frekansta yayın yaptığından siz sorumlusunuz." Web'de aynı soru `confirm()` ile.
+- Bu bir yasal sınır değil, **cihaz** sınırıdır: TS-480'in ayarlayamadığı frekansta (0,03-60 MHz dışı, ör. 2 m / 70 cm spotu) onay yerine bilgi penceresi açılır, komut gönderilmez.
+
+**Ekran:**
+- **DX:** CAT açıkken filtrelerin altında bir satır: `TS-480: 14.074.000 MHz USB · 20m DIG: <kullanım> · TR: Evet` (telsiz yayındaysa kırmızı `YAYINDA`; yalnız gösterilir). Bant planı dışında sarı "bant planı dışı". Tablo 30 px aşağı kayar.
+- **Spota dokunma:** "DX / Frekans / Mod / Telsiz bu frekansa ayarlansın mı?" + gerekirse sarı uyarı satırı + telsiz yanıt vermiyorsa gri not. Önerilen mod (`catModeForSpot`): spot modu CW → CW; FT8/dijital → USB; SSB ya da bilinmiyor → bandın yan bandı (10 MHz altı LSB, üstü USB, 60 m USB); bilinmiyor + FM/röle segmenti → FM; bilinmiyor + CW segmenti → CW. CAT kapalıyken dokunuş eskisi gibi hiçbir şey yapmaz.
+- **Başlık:** CAT açıkken Wi-Fi simgesinin solunda `14.074 USB` (mavi; yayında kırmızı), bağlanırken sarı `CAT`, yanıt yoksa kırmızı `CAT`.
+- **AYARLAR → CAT (TS-480):** açma anahtarı, hız (4800/9600/19200/38400/57600/115200), "Bant dışı QSY uyarısı" anahtarı, durum satırı (durum, hız, ID, sorgu/yanıt sayısı, son QSY sonucu). Web Ayarlar'da aynı alanlar ve durum (`/api/settings`: `catOn`, `catBaud`, `catWarn`, `catState`, `catHz`, `catMode`, `catId`).
+
+**Görev (`src/cat.cpp`):** "cat", çekirdek 0, 4 KB yığın **PSRAM**'de; NVS/flash'a yazmaz, LVGL'e ve I2C'ye dokunmaz; paylaşılan veri `g_dataMutex` altında, `g_catVersion` ile duyurulur. Kapalıyken UART hiç açılmaz (`Serial1.begin` çağrılmaz); kapatılınca `Serial1.end()`. Açıkken: önce `ID;`, sonra saniyede bir `IF;` (yanıt bekleme 300 ms). Art arda 3 sorgu yanıtsızsa durum **"Telsiz yanıt vermiyor"**, 3 sn'de bir sessizce yeniden dener; arayüz hiç beklemez. ID dakikada bir yeniden sorulur; 020 değilse durum satırında "(TS-480 değil?)". QSY: `FA…;`, 60 ms sonra `MD…;`, ardından `IF;` ile geri okunup "QSY tamam / doğrulanamadı / telsiz yanıt vermedi" yazılır. Telsizde AI açıksa kendiliğinden gelen `FA`/`MD`/`IF` çerçeveleri de işlenir (biz `AI` göndermeyiz).
+
+**Bağlantı (şemadan, `ESP32-S3-Touch-LCD-4.3-Sch.pdf`):** kartta serbest bir UART TTL ucu **yok**. Soketlerin hepsi bir alıcı-vericinin arkasında (J1/J2 RS485 A/B, J4/J7 CAN H/L) ya da başka işe ayrılmış (H7 = I2C, J6 = IO6 pil ölçümü). UART uçları: IO43/44 USB-UART (CH343, log), IO19/20 USB/CAN (FSUSB42 + TJA1051), **IO15/16 RS485** (SP3485, U7; IO15 = `RS485_TXD` ağı U7 pin 1 RO'dan sürülür, IO16 = `RS485_RXD` ağı U7 pin 4 DI'ya gider, R64/R66 4,7 kΩ yukarı çekme). Seçenekler:
+1. **Önerilen:** U7'yi (SP3485) sökün, MAX3232 modülünü U7'nin pedlerine bağlayın. Firmware varsayılanı budur: `CAT_UART_NUM 1`, `CAT_RX_PIN 15`, `CAT_TX_PIN 16` (`config.h`). RS485 bu projede kullanılmıyor. **U7 takılıyken bağlamayın:** U7'nin RO çıkışı IO15'i sürer, MAX3232'nin çıkışıyla çakışır.
+2. Lehim istemeyen: H7'ye I2C-UART köprüsü (SC16IS750). I2C'ye yalnız LVGL görevinden dokunma kuralı nedeniyle ayrı görev mimarisine uymuyor; bu sürümde yok.
+3. IO6 (J6) yalnız dinleme için kullanılabilir, ama pil ölçümüne ayrılmış ve QSY yapılamaz.
+4. CAN yolu (U12 sökülür, USB_SEL HIGH): daha karmaşık, önerilmez.
+
+```
+ ESP32-S3 kartı (U7 sökülmüş)        MAX3232 modülü (3,3 V ile besleyin)     TS-480 COM (RS-232)
+ U7 pin 4 pedi (DI) = IO16 (TX) ---> T1IN      T1OUT ---------------------> telsiz RXD
+ U7 pin 1 pedi (RO) = IO15 (RX) <--- R1OUT     R1IN  <--------------------- telsiz TXD
+ 3V3 (J6 ya da H7)               ---> VCC
+ GND                             ---- GND  -------------------------------- GND
+```
+DB9 uç numaraları bu işte araştırılmadı (RS-232 tarafı kapsam dışı bırakıldı): kabloyu telsizin kılavuzuna göre yapın ?.
+
+**Protokol ve kaynaklar** (2026-12-06; Kenwood'un PC komut kılavuzu okunamadı: kenwood.com 403 döndü, bir kılavuz sitesi insan doğrulaması istedi, belge indirilmedi):
+- Hamlib `rigs/kenwood/ts480.c` (https://github.com/Hamlib/Hamlib/blob/master/rigs/kenwood/ts480.c): TS-480 seri hızı **4800-115200**, **8 veri biti, 1 stop biti, eşliksiz**, el sıkışma **yok** (`RIG_HANDSHAKE_NONE`), zaman aşımı 500 ms.
+- Hamlib `rigs/kenwood/kenwood.c` (https://github.com/Hamlib/Hamlib/blob/master/rigs/kenwood/kenwood.c): komutlar `;` ile biter; `ID` yanıtı `020` = TS-480 (`kenwood_id_string_list`); mod tablosu 1 LSB, 2 USB, 3 CW, 4 FM, 5 AM, 6 FSK, 7 CW-R, 9 FSK-R (8 yok); IF yanıtı `;` hariç **37 karakter** (`if_len` varsayılanı), frekans `info[2..12]` (11 hane Hz), TX/RX `[28]`, mod `[29]`, VFO `[30]`, split `[32]`, RIT `[17..22]`, bellek `[26..27]`; PTT `TX0`/`TX1` (biz göndermeyiz); hata yanıtı `?;`; Hamlib açılışta AI'yı kapatır (biz AI hiç göndermeyiz).
+- **Doğrulanmamış (?):** varsayılan hız 9600 ? (Hamlib yalnız aralığı verir; firmware varsayılanı 9600, AYARLAR'dan değişir); TS-480 menüsünün sunduğu hızlar ?; 4800 baud'da 2 stop biti gerekip gerekmediği ?; RTS/CTS'nin telsiz tarafında gerçekten gerekmediği ? (Hamlib el sıkışmasız kullanır; firmware RTS/CTS kullanmaz); IF'teki 13..27 arası alanların tam dağılımı ? (firmware bunları okumaz); FA/MD ayar komutlarına telsizin yanıt vermediği ? (firmware yanıt beklemez, IF ile geri okur); AI0/1/2 anlamları ?; cihaz ayar aralığı 0,03-60 MHz ?.
+
+**Saf hesap ve test:** `lib/cat480` (Arduino'suz), test `test/test_cat480` (12 test, MSVC + ASan): izin listesi, üreticiler, akış (`;` sınırları, kesik satır, `;;`, CR/LF, taşma, yazdırılamaz bayt, küçük tampon), IF/FA/MD/ID geçerli/geçersiz, QSY uyarısı (engel değil), mod önerisi, biçim, hız.
 
 ## Bant planı verisi ve kaynağı
 
@@ -810,6 +893,36 @@ Kart gelince sırayla yapın, her maddenin sonucunu (tarih, geçti/kaldı, not) 
 120. Ekran koruyucu 1 dk, ekran kapalıyken (sessiz aralık dışında) bir bildirim gelince ekran açılıyor ve şerit görünüyor.
 121. Web → Ayarlar: yeni alanlar (harita, uydu grupları/eşik/hatırlatma, APRS, bildirimler) yükleniyor ve kaydediliyor; geçersiz değerler 400 ile reddediliyor (ör. `aprsRad=1`, `aprsWl=TA1KE;rm`, `nfQS=25:00`, `satEl=61`). Yeniden başlatınca hepsi korunuyor.
 
+**P. APRS haritası (2026-12-06, "Sonraki adımlar" 20)**
+122. APRS sekmesi: üstte durum satırı, sağda **Harita** ve **Mesafe** düğmeleri; durum satırı düğmelere taşmıyor. **Harita**'ya dokunun → düğme "Liste" olur, liste/başlıklar/sıralama düğmesi gizlenir, solda dairesel harita, sağda açıklama paneli. Seri logda bir kez `[UI] APRS haritasi: tuval 440x316, ... B PSRAM`. **Liste** → eski görünüm aynen döner.
+123. Harita ~1-1,5 sn içinde çizilir: koyu lacivert daire, yeşil kıyı çizgisi (KN41GX, 50 km: Trakya Karadeniz kıyısı İğneada-Kıyıköy-Karaburun, Boğaz'ın kuzey girişi halkanın içinde/kenarında), ortada kırmızı artı, üstte "K", halkalar `10 km`, `25 km`, `50 km` etiketli. Kıyıyı bir haritayla karşılaştırın: kıyı merkezin batı/güneybatısında, deniz doğu/kuzeydoğuda olmalı (ayna görüntüsü ya da dönük değil).
+124. Çizim sırasında dokunma, kaydırma, saat güncellemesi takılmıyor; ekranda titreme/kayma yok.
+125. AYARLAR → APRS-IS filtre yarıçapını 100, sonra 500 km yapın → APRS haritasına dönünce (2 sn içinde) halkalar `25/50/100`, sonra `100/250/500`; kıyı Marmara, Ege kuzeyi, Karadeniz'in tamamına yakını görünür, harita ölçeği değişir. 5 km'de halkalar `1/2.5/5` ve kıyı ayrıntılı ama kırık/zikzak değil.
+126. Alarm yarıçapı 10 km iken sarı halka 50 km'lik haritada iç halkanın (10 km) üstünde; alarmı 0 yapınca sarı halka yok, panelde "alarm kapalı"; alarm > filtre yarıçapı ise panelde "(harita dışı)".
+127. APRS açık, bölgede trafik varken: istasyon noktaları ve çağrı etiketleri görünüyor; etiketler birbirinin üstüne binmiyor (kalabalıkta bazı noktalar etiketsiz kalabilir). Bir istasyonun konumunu https://aprs.fi ile karşılaştırın: yön ve mesafe listedekiyle aynı. Hareketli bir araçta (rota bilgisi varsa) mavi nokta + yön oku, ok aprs.fi'deki gidiş yönünü gösteriyor. Alarm yarıçapı içindeki istasyon sarı ve çevresinde halka.
+128. Eskiyen paketler: `aprsAge` 10 dk yapın; ~3 dk'dan eski istasyonlar dakikalar içinde soluklaşıyor, 10 dk'yı geçince listeden ve haritadan düşüyor. Veri gelmese de harita dakikada bir yeniden çiziliyor (panelde "Çizim SS:DD:SS UTC" ilerliyor); yeni paketler varken en çok 15 sn'de bir.
+129. Bölge dışı: AYARLAR'da lokatörü geçici olarak `JO31` yapın → APRS haritasında kıyı yok, panelin altında sarı **"Bu bölge için kıyı verisi yok"**; çökme/yeniden başlama yok. `KM39` (İzmir-Balıkesir) → kıyı çizilir; 500 km'de "Kıyı verisi kısmi". Lokatörü geri KN41GX yapın.
+130. Web → APRS: listenin üstünde aynı harita (halkalar, kıyı, artı, istasyonlar, alt satırda açıklama); `JO31` denemesinde kırmızı "Bu bölge için kıyı verisi yok". Tarayıcı geliştirici araçlarında `/api/coast` bir kez indiriliyor (~13 KB, önbellekten geliyor).
+131. **Bellek:** harita görünümünü açıp 5 dk çalıştırdıktan sonra seri logdaki `[MEM] ... en dusuk` ve web Ayarlar'daki "Boş dahili RAM (en düşük ...)" değerini not edin. Bu işten önce ~121 KB'tı; harita tamponu PSRAM'de olduğu için **en çok 1-2 KB** düşmesi beklenir, 90 KB'ın altına inmemeli.
+
+**Q. CAT kontrolü, Kenwood TS-480 (2026-12-06, "Sonraki adımlar" 1)**
+Önce telsizsiz (132-135), sonra U7 sökülmüş kart + MAX3232 + TS-480 ile (136-145). Telsizi denemelerde **sahte yüke** bağlayın ya da gücü en aza alın; firmware yayına geçirmez ama elle PTT'ye basılırsa telsiz yayın yapar.
+132. İlk açılış: AYARLAR → CAT (TS-480) anahtarı **kapalı**, "Bant dışı QSY uyarısı" **açık**, hız 9600. Seri logda `[CAT]` satırı yok (UART açılmadı). DX sekmesi eskisi gibi (CAT satırı yok); spota dokununca hiçbir şey olmuyor. Başlıkta CAT yazısı yok.
+133. Telsiz bağlı değilken CAT'i açın → seri logda `[CAT] UART1 acik: 9600 baud 8N1, RX 15 TX 16`; başlıkta sarı `CAT`, ~3-4 sn sonra kırmızı `CAT`; DX satırı "TS-480: Telsiz yanıt vermiyor (9600 baud) · yeniden deneniyor"; seri logda bir kez `[CAT] Telsiz yanit vermiyor`. Bu sırada dokunma, sekme geçişi, saat ve DX tablosu takılmıyor.
+134. Hızı 19200 yapın → seri logda UART yeniden açılıyor (`19200 baud`). CAT'i kapatın → `[CAT] Kapatildi (UART kapali)`, DX satırı ve başlıktaki CAT kayboluyor. Web Ayarlar'da aynı alanlar ve durum satırı görünüyor; web'den açıp kapatmak ekrana 1-2 sn içinde yansıyor.
+135. "Bant dışı QSY uyarısı"nı kapatın → Evet/Hayır penceresi ve tam metin "Uyarılar kapatılacak. Telsizin hangi frekansta yayın yaptığından siz sorumlusunuz."; **Hayır** → anahtar açık kalır; **Evet** → kapanır, yeniden başlatınca da kapalı (NVS). Web'de kutuyu kaldırınca aynı soru `confirm()` ile; İptal → kutu işaretli kalır. Sonra anahtarı yeniden açın (sorusuz açılır).
+136. Bağlantı: U7 sökülmüş, MAX3232 3,3 V ile beslenmiş, TS-480 menüsünde PC hızı firmware ile aynı. CAT açınca başlıkta mavi `14.074 USB` gibi telsizin frekansı/modu; DX satırında `TS-480: <frekans> MHz <mod> · <bant> <segment>: <kullanım> · TR: ...`. AYARLAR durum satırında `ID 020`, sorgu ve yanıt sayıları artıyor. ID 020 değilse "(TS-480 değil?)" yazdığını not edin.
+137. Telsizin düğmesiyle frekansı ve modu değiştirin → en çok ~1 sn içinde başlık ve DX satırı güncelleniyor; mod adları LSB/USB/CW/FM/AM/FSK/CW-R/FSK-R telsizdekiyle aynı. Segment ve TR durumu BANT sekmesindekiyle uyumlu.
+138. DX'te 20 m bir CW spotuna dokunun → pencere: DX, frekans (ör. `14.025.000 MHz`), Mod: CW, "Telsiz bu frekansa ayarlansın mı?", uyarı satırı **yok**. **Hayır** → telsiz değişmiyor. **Evet** → telsiz o frekansa ve CW'ye geçiyor; AYARLAR durumunda "QSY tamam: 14.025.000 CW".
+139. FT8 spotu (ör. 7.074) → Mod: USB; 40 m SSB spotu → LSB; 20 m SSB → USB; 60 m → USB. Evet sonrası telsizde aynı mod.
+140. 160 m'de 1,900 MHz ya da 6 m'de 52,5 MHz bir spot (cluster'da böyle bir spot görülene kadar bekleyin; bant filtresi yardımcı olur) → pencerede sarı "Türkiye tahsisi dışında. Bulunduğunuz ülkenin kurallarını kontrol edin."; **Evet** ile QSY yine yapılıyor (engel yok).
+141. Amatör bant dışı bir spot (ör. 7,2 MHz üstü R2 SSB, yayın bandı) → sarı "Amatör bant dışı. Yayın yapmadan önce yasal durumu kontrol edin."; Evet ile QSY yapılıyor. Uyarı anahtarı kapalıyken aynı spotta uyarı satırı **yok**, pencere yine geliyor.
+142. 2 m / 70 cm spotu → "TS-480 bu frekansı ayarlayamaz" bilgi penceresi, tek "Tamam"; telsiz değişmiyor, seri logda QSY satırı yok.
+143. **Yayına geçirme yok:** CAT açık, 10 dk boyunca (QSY'ler dahil) telsiz bir kez bile yayına geçmiyor, güç/anten/menü ayarı değişmiyor. Mümkünse bir seri dinleyiciyle (USB-RS232 + terminal, yalnız RX bağlı) giden baytları izleyin: yalnız `ID;`, `IF;`, `FA...;`, `MD...;` görünmeli.
+144. Telsizi kapatın (ya da kabloyu çekin) → ~3-4 sn'de "Telsiz yanıt vermiyor", arayüz akıcı; telsizi açınca 3 sn içinde yeniden "Bağlı" ve frekans görünüyor. Yanıt yokken QSY denemesi: pencerede gri "Not: telsiz şu an yanıt vermiyor."; Evet → durum "QSY gönderildi (...), telsiz yanıt vermedi".
+145. **Bellek:** CAT açık 10 dk çalıştıktan sonra `[MEM] ... en dusuk` değerini not edin; CAT görevi yığını ve tamponları PSRAM'de, UART sürücüsü ~1 KB dahili RAM kullanır: önceki değerden **en çok 2-3 KB** düşmesi beklenir, 90 KB'ın altına inmemeli.
+146. Telsizde PTT basılıyken bir DX spotuna dokunup Evet deyin: frekans değişmemeli, "QSY yapılmadı: telsiz yayında" görünmeli, seri logda `[CAT] QSY reddedildi: telsiz yayinda`. **Denemeyi sahte yükle ve en düşük güçle yapın.**
+
 ## Yapılacaklar (kullanıcının seçtikleri, 2026-12-04)
 
 Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıldı, derlendi ve birim testleri geçti; **kartta doğrulanacak** (test listesi K bölümü, madde 44-55).
@@ -828,10 +941,7 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
 
 ## Sonraki adımlar
 
-1. **CAT kontrolü (frekans/mod gösterimi, spot'a tıklayınca QSY):** Bu iş için kartın **RS485 portu uygun değil**. Telsizin kendi CAT arayüzü gerekir: Yaesu'da TTL veya RS-232 CAT ya da USB, Icom'da CI-V (tek telli, açık kolektör), Kenwood'da RS-232 veya USB. Seçenekler:
-   - TTL CAT: ESP32 UART'ına **seviye uyumu** kontrol edilerek bağlanır (ESP32 3.3 V; 5 V TTL için seviye dönüştürücü gerekir, RS-232 için MAX3232).
-   - USB CAT (çoğu yeni telsiz): ESP32-S3'ün USB Host modu gerekir. Ancak bu kartta GPIO19/20, USB_SEL ile USB ve CAN arasında paylaşılıyor ve USB-C portu programlamada kullanılıyor. Ayrı bir planlama ister.
-   - Telsiz CAT kablosu ve protokol ayrıntıları için `telsiz` ajanına danışılabilir.
+1. ~~**CAT kontrolü (frekans/mod gösterimi, spot'a tıklayınca QSY)**~~ **yapıldı (2026-12-06, Kenwood TS-480; yazılım, telsizle denenmedi: test listesi Q, madde 132-145; ayrıntı "CAT kontrolü")**. Plandan farklar: (1) kartta serbest UART ucu olmadığı için varsayılan uçlar RS485'in IO15/16'sı, U7 (SP3485) sökülerek; (2) RS-232 tarafı (MAX3232, DB9) kapsam dışı, yalnız kısa uyarı notu; (3) bant dışı QSY engellenmiyor, onay penceresinde uyarı gösteriliyor (kullanıcı kararı 2026-12-06); (4) QSY yalnız ekrandan, web'den yok. Diğer telsizler (Yaesu, Icom CI-V) ve USB CAT için yeni iş gerekir.
 2. ~~Türkçe glifli font~~ (yapıldı 2026-12-05): `lv_font_conv` ile Montserrat'tan `0x20-0x7F,0xC7,0xD6,0xDC,0xE7,0xF6,0xFC,0x11E,0x11F,0x130,0x131,0x15E,0x15F` aralığını içeren 20/28/48 px fontlar üretip `src/fonts/` altına eklemek.
 3. ~~Daha büyük saat rakamları için yalnız-rakam fontu~~ (yapıldı 2026-12-06): SAAT sekmesinde bir saate dokununca kalın Montserrat Bold 140 px rakamlar (`src/fonts/font_trb_140.c`, `tools/gen_fonts.ps1`).
 4. ~~Ekran üstü ayar düzenleme~~ (yapıldı 2026-12-05): (lv_keyboard) ve DX listesinde çağrı işareti filtresi, CW/SSB/FT8 mod filtresi.
@@ -959,7 +1069,7 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
       - Ses için kartta buzzer yok. İkinci aşamada küçük bir aktif buzzer için boş pin şemadan bulunacak (IO6 pil ölçümüne ayrıldı); CH422G'nin OC çıkışları da değerlendirilecek.
     - **Maliyet:** ~10–20 KB RAM (istasyon tablosu PSRAM'de), bir TCP bağlantısı.
     - **Kullanım koşulu:** APRS-IS yalnız dinleme için kullanılacak; RF'e geri iletim (igate) yapılmayacak.
-20. **APRS haritası (lokatöre göre ortalanmış, dinleme yarıçapına göre ölçekli)** *(kullanıcı isteği, 2026-12-06)*
+20. ~~**APRS haritası (lokatöre göre ortalanmış, dinleme yarıçapına göre ölçekli)**~~ **yapıldı (2026-12-06; test listesi P, madde 122-131; ayrıntı: "APRS haritası" bölümü).** Planla farkı: (1) tuval gray line tamponuyla **paylaşılmadı** (ayrı 440×316, 278 KB PSRAM, harita ilk açılınca ayrılır); paylaşılsaydı her YAYILIM ↔ APRS geçişinde gray line 2,5 sn yeniden çizilir ve o arada bozuk görüntü görünürdü, PSRAM'de ~6 MB boş var. (2) Bölgedeki 1:10m kıyı verisi beklenenden az (5 349 nokta): sadeleştirme 10 m'de bırakıldı, flash 13,6 KB (hedef 20-40 KB'ın altında). (3) Kıyı yalnız dış halkanın içinde çizilir (radar görünümü). *(kullanıcı isteği, 2026-12-06)*
     - **Görünüm:** APRS sekmesinde liste ile harita arasında geçiş (ya da yan yana). Ortada istasyonun konumu (KN41GX) artı işaretiyle. Mesafe halkaları (ör. 25 / 50 / 100 km); dış halka APRS-IS `r/` filtresinin yarıçapına eşit, yarıçap değişince harita kendiliğinden yakınlaşır/uzaklaşır. Yaklaşma alarmı sınırı ayrı renkte bir halka.
     - **İstasyonlar:** çağrı işaretli nokta; hareket edenlerde yön oku (APRS rota bilgisi varsa); eski paketler soluk renkte; çok yakın etiketler üst üste binmesin diye basit çakışma önleme.
     - **İzdüşüm:** merkezden eşit uzaklıklı (azimuthal equidistant); haritadaki her nokta merkezden gerçek mesafe ve yönü verir.

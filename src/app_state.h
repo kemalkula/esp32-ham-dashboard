@@ -50,6 +50,10 @@ struct Settings {
     bool     nfQOn;          // gece bildirim sessiz (açık)
     uint16_t nfQS, nfQE;     // sessiz aralık, yerel gün dakikası (23:00-07:00)
     bool     nfBlink;        // bildirimde çerçeve yanıp sönsün (açık)
+    // ---- 2026-12-06: CAT (Kenwood TS-480, lib/cat480 + src/cat.cpp) ----
+    bool     catOn;          // CAT bağlantısı (varsayılan KAPALI; kapalıyken UART açılmaz)
+    uint32_t catBaud;        // seri hız (CAT_BAUDS; varsayılan 9600)
+    bool     catWarn;        // QSY onayında bant dışı / TR dışı uyarı satırı (varsayılan AÇIK)
 };
 
 // SolarData, Spot ve SOLAR_BAND_COUNT donanımdan bağımsız modülde
