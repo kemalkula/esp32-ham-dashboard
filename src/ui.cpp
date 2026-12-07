@@ -37,7 +37,7 @@
 #include <esp_heap_caps.h>
 
 #ifndef LOCAL_TZ_SHORT
-#define LOCAL_TZ_SHORT "TA"      // eski config.h'ler için
+#define LOCAL_TZ_SHORT "Local"   // eski config.h'ler için (2026-12-07: "TA" -> "Local")
 #endif
 
 // ---- Renkler ----
@@ -269,7 +269,9 @@ static void buildHeader(lv_obj_t *scr) {
     lv_obj_set_style_pad_hor(h, 12, 0);
     lv_obj_clear_flag(h, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_hdrClockHalf = (hdrTextW("00:00 UTC", &font_tr_28) + 1) / 2 + 4;
+    // Saat alanı UTC ve yerel kısa etiketin ("Local") genişi kadar ayrılır: taşma olmasın
+    lv_coord_t hw = hdrTextW("00:00 UTC", &font_tr_28), lw = hdrTextW("00:00 " LOCAL_TZ_SHORT, &font_tr_28);
+    s_hdrClockHalf = ((hw > lw ? hw : lw) + 1) / 2 + 4;
 
     hdrCall = mkLabel(h, &font_tr_28, COL_ACCENT, "");
     lv_label_set_long_mode(hdrCall, LV_LABEL_LONG_DOT);   // yalnız genişlik sınırlanınca etkili
@@ -732,7 +734,8 @@ static void updateSun(time_t now) {
         const char *gl = si.gl == GL_DAY ? "#2E9E44 GÜNDÜZ#" : si.gl == GL_GRAY ? "#C99A06 GRAY LINE#" : "#4FC3F7 GECE#";
         // Sondaki açı güneşin ufka göre yüksekliğidir (sıcaklık değil): "GECE · Güneş -70°"
         // Genişlik: en kötü durum 760 px'e sığar (test_font_klavye: test_gunes_satiri_genisligi)
-        snprintf(buf, sizeof(buf), "Doğuş %s TA (%sZ) · Batış %s TA (%sZ) · %s · Güneş %+.0f°",
+        // Yerel etiket ("Local") bir kez başta: iki kez yazılınca 760 px'i aşıyordu (805 px)
+        snprintf(buf, sizeof(buf), LOCAL_TZ_SHORT ": Doğuş %s (%sZ) · Batış %s (%sZ) · %s · Güneş %+.0f°",
                  rl, ru, sl, su, gl, si.elev);
     }
     lv_label_set_text(clkSun, buf);
@@ -1469,7 +1472,7 @@ static void buildSatTab(lv_obj_t *tab) {
     satStatus = mkLabel(tab, &font_tr_16, COL_DIM, "");
     lv_label_set_long_mode(satStatus, LV_LABEL_LONG_DOT);
     lv_obj_set_width(satStatus, 776);
-    static const char *heads[SAT_COLS] = {"UYDU", "AOS (TA)", "SÜRE", "TEPE", "YÖN (AOS>TEPE>LOS)", LV_SYMBOL_BELL};
+    static const char *heads[SAT_COLS] = {"UYDU", "AOS " LOCAL_TZ_SHORT, "SÜRE", "TEPE", "YÖN (AOS>TEPE>LOS)", LV_SYMBOL_BELL};
     lv_coord_t x = 8;
     for (int c = 0; c < SAT_COLS; c++) {
         lv_obj_t *h = mkLabel(tab, &font_tr_16, COL_DIM, heads[c]);
@@ -2498,7 +2501,12 @@ static void onWifiAdd(lv_event_t *) {
 }
 
 static void rebuildWifiList() {
-    WlList l;
+    // Liste kopyası (WL_MAX 10: ~1 KB, şifreler dahil) LVGL görev yığınında değil, PSRAM'de;
+    // bir kez ayrılır, her kullanımdan sonra sıfırlanır.
+    static WlList *lp = nullptr;
+    if (!lp) lp = (WlList *)heap_caps_malloc(sizeof(WlList), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!lp) return;
+    WlList &l = *lp;
     wifiStoreGet(l);
     String cur = g_wifiState == WS_CONNECTED ? WiFi.SSID() : String();
     for (int i = 0; i < WL_MAX; i++) {
@@ -2514,6 +2522,7 @@ static void rebuildWifiList() {
         lv_label_set_text(wlRssi[i], b);
     }
     if (l.count == 0) setMsg(wlStatus, false, "Kayıtlı ağ yok (config.h ağı ya da portal kullanılır)");
+    memset(lp, 0, sizeof(*lp));          // şifre kopyası bellekte kalmasın
 }
 
 // ---- Web paneli şifresi ----
@@ -3005,12 +3014,20 @@ static void buildSettingsTab(lv_obj_t *tab) {
     y = buildExtSettings(tab, y);        // uydu, APRS, bildirim bölümleri
 
     // --- Kayıtlı Wi-Fi ağları ---
-    wlPanel = mkSection(tab, y, 330, "Kayıtlı Wi-Fi ağları (en çok 5)");
+    wlPanel = mkSection(tab, y, 330, "Kayıtlı Wi-Fi ağları (en çok " WL_MAX_STR ")");
+    // En çok 10 satır: 5 satırlık (210 px) dikey kaydırılabilir kutu; gizli satırlar
+    // kaydırma alanına girmez, 5 ve altında kaydırma çubuğu görünmez.
+    lv_obj_t *wlBox = lv_obj_create(wlPanel);
+    lv_obj_remove_style_all(wlBox);
+    lv_obj_set_pos(wlBox, 0, 30);
+    lv_obj_set_size(wlBox, 750, 5 * 42);
+    lv_obj_set_scroll_dir(wlBox, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(wlBox, LV_SCROLLBAR_MODE_AUTO);
     for (int i = 0; i < WL_MAX; i++) {
-        wlRows[i] = lv_obj_create(wlPanel);
+        wlRows[i] = lv_obj_create(wlBox);
         lv_obj_remove_style_all(wlRows[i]);
-        lv_obj_set_pos(wlRows[i], 0, 30 + i * 42);
-        lv_obj_set_size(wlRows[i], 750, 40);
+        lv_obj_set_pos(wlRows[i], 0, i * 42);
+        lv_obj_set_size(wlRows[i], 740, 40);   // sağda kaydırma çubuğuna yer
         lv_obj_clear_flag(wlRows[i], LV_OBJ_FLAG_SCROLLABLE);
         wlName[i] = mkLabel(wlRows[i], &font_tr_20, COL_TEXT, "");
         lv_label_set_long_mode(wlName[i], LV_LABEL_LONG_DOT);
@@ -3018,7 +3035,7 @@ static void buildSettingsTab(lv_obj_t *tab) {
         lv_obj_set_pos(wlName[i], 4, 8);
         wlRssi[i] = mkLabel(wlRows[i], &font_tr_16, COL_DIM, "");
         lv_obj_set_pos(wlRssi[i], 440, 10);
-        mkBtn(wlRows[i], 620, 2, 120, 36, LV_SYMBOL_TRASH " Sil", onWifiDel, lv_color_hex(0x8E2424), (void *)(intptr_t)i);
+        mkBtn(wlRows[i], 612, 2, 120, 36, LV_SYMBOL_TRASH " Sil", onWifiDel, lv_color_hex(0x8E2424), (void *)(intptr_t)i);
         lv_obj_add_flag(wlRows[i], LV_OBJ_FLAG_HIDDEN);
     }
     taSsid = mkTa(wlPanel, 0, 240, 260, "Yeni ağ SSID", WL_SSID_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);

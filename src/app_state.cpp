@@ -165,12 +165,12 @@ Settings settingsGet() {
     return s;
 }
 
-void settingsApply(const Settings &ns) {
+void settingsApply(const Settings &ns, bool save) {
     xSemaphoreTake(g_dataMutex, portMAX_DELAY);
     Settings old = g_settings;
     g_settings = ns;
     xSemaphoreGive(g_dataMutex);
-    settingsSave();
+    if (save) settingsSave();
     g_settingsVersion = g_settingsVersion + 1;
     if (strcmp(old.clusterHost, ns.clusterHost) || old.clusterPort != ns.clusterPort ||
         strcmp(old.clusterLogin, ns.clusterLogin)) {

@@ -6,4 +6,4 @@ t=time.time();buf=b''
 while time.time()-t<100: buf+=s.read(4096)
 s.close()
 for l in buf.decode('utf-8','replace').splitlines():
-    if any(k in l for k in ('[SPLASH','[WX','[SOLAR','[MEM','[NTP','[WIFI','Guru','abort','panic','[E]','[EKRAN','[BAT','[DXC','[UYDU','[APRS','[GRAY','[SAT')): print(l[:200])
+    if any(k in l for k in ('[SPLASH','[WX','[SOLAR','[MEM','[NTP','[WIFI','Guru','abort','panic','[E]','[EKRAN','[BAT','[DXC','[UYDU','[APRS','[GRAY','[SAT','[WEB','tasindi','Guru')): print(l[:200])

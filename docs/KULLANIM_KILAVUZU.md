@@ -81,7 +81,7 @@ Bir bildirim geldiğinde (uydu hatırlatması, yaklaşan APRS istasyonu) üstte 
 
 ### UTC ve yerel saat
 - **UTC** (Eşgüdümlü Evrensel Zaman) amatör telsizciliğin ortak saatidir. Log defterine, QSL kartlarına ve uydu/yarışma takvimlerine hep UTC yazılır.
-- **TA** Türkiye yerel saatidir (UTC+3).
+- **Local** yerel saattir (Türkiye, UTC+3). Ekranda "Local (UTC+3)" ya da kısaca "Local" yazar (eski sürümlerde "TA").
 - Bir saate **dokunursanız** yalnız o saat büyük gösterilir. Tekrar dokununca iki saate döner.
 
 ### Gün doğumu ve batımı
@@ -255,7 +255,7 @@ Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutula
 | **APRS-IS** | Aç/kapat, dinleme ve alarm yarıçapı, tekrar alarm süresi, listeden düşme süresi, yalnız hareket edenler. |
 | **Bildirimler** | Gece sessiz aralığı, şeridin yanıp sönmesi, deneme bildirimi. |
 | **Pil ölçümü** | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 12. bölüm). |
-| **Kayıtlı Wi-Fi ağları** | En çok 5 ağ. Pano en güçlü sinyalli kayıtlı ağa bağlanır. |
+| **Kayıtlı Wi-Fi ağları** | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. |
 | **Web paneli** | Panelin adresi ve ayar şifresini değiştirme. |
 | **Durum ve bakım** | IP adresi, sinyal gücü, kurulum portalını açma, cluster'a yeniden bağlanma, yeniden başlatma. |
 
@@ -272,8 +272,8 @@ Ekrandaki sekmelerin hepsi burada da var. Ek olarak uydu seçimi, APRS izleme li
 
 - Bilgileri görmek şifresizdir. **Ayar değiştirmek** için web şifresi gerekir (kullanıcı adı `admin`). Şifre gereken bir düğmeye bastığınızda sayfa şifreyi o anda küçük bir pencerede sorar; doğru girerseniz o tarayıcı sekmesi kapanana kadar bir daha sormaz.
 - **Varsayılan web şifresini ilk kullanımda değiştirin:** web panelinde AYARLAR → **Şifre** bölümü (mevcut şifre, yeni şifre, yeni şifre tekrar, Güncelle).
-- SAAT sekmesinde bir saate tıklamak, ekrandaki gibi yalnız o saati büyük gösterir (pano ekranı da aynı görünüme geçer); büyük saate tıklayınca iki saate dönülür.
-- APRS haritasını −/+ düğmeleri, fare tekerleği ya da telefonda iki parmakla yakınlaştırabilir, yakınken sürükleyerek kaydırabilirsiniz; "Sıfırla" ilk görünüme döner.
+- SAAT sekmesinde bir saate tıklamak, ekrandaki gibi yalnız o saati büyük gösterir (pano ekranı da aynı görünüme geçer); büyük saate tıklayınca iki saate dönülür. Bunun için şifre sorulmaz.
+- APRS haritasını −/+ düğmeleri, fare tekerleği ya da telefonda iki parmakla yakınlaştırabilir, yakınken sürükleyerek kaydırabilirsiniz; "Sıfırla" ilk görünüme döner. Seçtiğiniz görünüm tarayıcıda hatırlanır (sayfayı yenileyince ya da yeniden açınca aynı yerden devam eder); AYARLAR'da APRS filtre yarıçapı değişirse ilk görünüme döner.
 - AYARLAR → Kayıtlı Wi-Fi ağları → **Ağları tara**: çevredeki ağlar listelenir; birini "Seç"ince adı kutuya yazılır, yalnız şifresini girip "Ağ ekle"ye basarsınız.
 - Bağlantı şifrelenmemiştir (HTTP). Paneli yalnız güvendiğiniz ev ağında kullanın; modeminizden internete port açmayın.
 

@@ -3,6 +3,8 @@
 // =====================================================================
 #include <unity.h>
 #include <string.h>
+#include <stdio.h>
+#include <stddef.h>
 #include "wifilist.h"
 
 void setUp() {}
@@ -33,16 +35,23 @@ static void test_ekle_guncelle_sil() {
 static void test_dolunca_en_eski_cikar() {
     WlList l;
     wlInit(l);
-    const char *n[] = {"A1", "A2", "A3", "A4", "A5"};
-    for (int i = 0; i < 5; i++) wlAddOrUpdate(l, n[i], "12345678");
+    TEST_ASSERT_EQUAL(10, WL_MAX);                       // 2026-12-07: 5 -> 10
+    char n[8];
+    for (int i = 0; i < WL_MAX; i++) {                   // A1..A10
+        snprintf(n, sizeof(n), "A%d", i + 1);
+        TEST_ASSERT_TRUE(wlAddOrUpdate(l, n, "12345678") >= 0);
+        TEST_ASSERT_EQUAL(i + 1, l.count);               // 10'a kadar hiçbiri çıkmaz
+    }
     TEST_ASSERT_EQUAL(WL_MAX, l.count);
+    TEST_ASSERT_TRUE(wlFind(l, "A1") >= 0);
     wlAddOrUpdate(l, "A1", "87654321");          // A1 yenilendi: artık en eski A2
-    int idx = wlAddOrUpdate(l, "A6", "12345678");
+    int idx = wlAddOrUpdate(l, "A11", "12345678");
     TEST_ASSERT_TRUE(idx >= 0);
     TEST_ASSERT_EQUAL(WL_MAX, l.count);
     TEST_ASSERT_EQUAL(-1, wlFind(l, "A2"));
     TEST_ASSERT_TRUE(wlFind(l, "A1") >= 0);
-    TEST_ASSERT_TRUE(wlFind(l, "A6") >= 0);
+    TEST_ASSERT_TRUE(wlFind(l, "A11") >= 0);
+    TEST_ASSERT_TRUE(wlFind(l, "A10") >= 0);
 }
 
 static void test_gecerlilik() {
@@ -133,7 +142,7 @@ static void test_sanitize() {
     wlInit(l);
     wlAddOrUpdate(l, "A", "12345678");
     wlAddOrUpdate(l, "B", "12345678");
-    l.count = 9;                 // bozuk NVS
+    l.count = 99;                // bozuk NVS (WL_MAX üstü)
     l.nextSeq = 0;
     l.e[1].ssid[0] = 0;          // boş kayıt
     TEST_ASSERT_TRUE(wlSanitize(l));
@@ -141,6 +150,87 @@ static void test_sanitize() {
     TEST_ASSERT_EQUAL_STRING("A", l.e[0].ssid);
     TEST_ASSERT_TRUE(l.nextSeq > l.e[0].seq);
     TEST_ASSERT_FALSE(wlSanitize(l));
+}
+
+
+// 2026-12-07: NVS geçişi. Eski 5'lik blob (WlListV1) yeni 10'luk listeye birebir taşınır;
+// yanlış boyut reddedilir; bozuk alanlar düzeltilir. Bellek düzeni eski WlList ile aynı olmalı.
+static void test_v1_gecis() {
+    // Eski yapı = eski WlList (aynı alan sırası): ilk iki alanın ofsetleri yeni yapıyla aynı
+    TEST_ASSERT_EQUAL(offsetof(WlList, e), offsetof(WlListV1, e));
+    TEST_ASSERT_EQUAL(offsetof(WlList, nextSeq), offsetof(WlListV1, nextSeq));
+    TEST_ASSERT_EQUAL(sizeof(WlListV1) + 5 * sizeof(WlEntry), sizeof(WlList));
+    WlListV1 v;
+    memset(&v, 0, sizeof(v));
+    const char *ad[] = {"Ev", "Is", "Telefon", "Kamp", "Kafe"};
+    for (int i = 0; i < 5; i++) {
+        strcpy(v.e[i].ssid, ad[i]);
+        snprintf(v.e[i].pass, sizeof(v.e[i].pass), "sifre-%d-xyz", i);
+        v.e[i].seq = 10 + i;
+    }
+    v.e[2].pass[0] = 0;                                   // açık ağ
+    v.count = 5;
+    v.nextSeq = 15;
+    WlList l;
+    TEST_ASSERT_TRUE(wlFromV1(&v, sizeof(v), l));
+    TEST_ASSERT_EQUAL(5, l.count);
+    TEST_ASSERT_EQUAL(15, (int)l.nextSeq);
+    for (int i = 0; i < 5; i++) {
+        TEST_ASSERT_EQUAL_STRING(v.e[i].ssid, l.e[i].ssid);
+        TEST_ASSERT_EQUAL_STRING(v.e[i].pass, l.e[i].pass);
+        TEST_ASSERT_EQUAL(v.e[i].seq, l.e[i].seq);
+    }
+    for (int i = 5; i < WL_MAX; i++) TEST_ASSERT_EQUAL(0, l.e[i].ssid[0]);
+    // Taşınan listeye 5 ağ daha eklenir, hiçbiri eskileri çıkarmaz; 11. en eskiyi (Ev) çıkarır
+    char n[8];
+    for (int i = 0; i < 5; i++) { snprintf(n, sizeof(n), "Y%d", i); wlAddOrUpdate(l, n, "12345678"); }
+    TEST_ASSERT_EQUAL(10, l.count);
+    TEST_ASSERT_TRUE(wlFind(l, "Ev") >= 0);
+    wlAddOrUpdate(l, "Y5", "12345678");
+    TEST_ASSERT_EQUAL(-1, wlFind(l, "Ev"));
+    TEST_ASSERT_TRUE(wlFind(l, "Is") >= 0);
+    // Yanlış boyut (yeni biçim ya da bozuk kayıt) / null: reddedilir, liste boş
+    TEST_ASSERT_FALSE(wlFromV1(&v, sizeof(v) - 1, l));
+    TEST_ASSERT_EQUAL(0, l.count);
+    TEST_ASSERT_FALSE(wlFromV1(&l, sizeof(WlList), l));
+    TEST_ASSERT_FALSE(wlFromV1(nullptr, sizeof(v), l));
+    // Bozuk eski kayıt: count taşkın, sonlandırıcısız SSID, boş kayıt, eski nextSeq
+    v.count = 200;
+    memset(v.e[1].ssid, 'Q', sizeof(v.e[1].ssid));
+    v.e[3].ssid[0] = 0;
+    v.nextSeq = 3;
+    TEST_ASSERT_TRUE(wlFromV1(&v, sizeof(v), l));
+    TEST_ASSERT_EQUAL(4, l.count);                       // 5'e kırpıldı, boş kayıt atıldı
+    TEST_ASSERT_EQUAL(WL_SSID_MAX, (int)strlen(l.e[1].ssid));
+    TEST_ASSERT_TRUE(l.nextSeq > 14);
+}
+
+// 10 kayıtlı ağ + config ağı: en güçlü sinyal önce, görülmeyenler yeniden eskiye, hepsi aday
+static void test_plan_on_ag() {
+    WlList l;
+    wlInit(l);
+    char n[8];
+    for (int i = 0; i < WL_MAX; i++) { snprintf(n, sizeof(n), "N%d", i); wlAddOrUpdate(l, n, "12345678"); }
+    // N9 en güçlü, N0 ikinci; N3 iki BSSID (en iyisi sayılır); diğerleri görülmedi
+    WlScan sc[] = {{"N0", -60}, {"N3", -85}, {"N9", -45}, {"N3", -70}, {"Yabanci", -30}};
+    WlCand c[WL_MAX + 1];
+    size_t k = wlPlan(l, "CFG", "cfgsifre1", sc, 5, c, WL_MAX + 1);
+    TEST_ASSERT_EQUAL(WL_MAX + 1, (int)k);
+    TEST_ASSERT_EQUAL_STRING("N9", c[0].ssid);
+    TEST_ASSERT_EQUAL_STRING("N0", c[1].ssid);
+    TEST_ASSERT_EQUAL_STRING("N3", c[2].ssid);
+    TEST_ASSERT_EQUAL(-70, c[2].rssi);
+    TEST_ASSERT_EQUAL_STRING("N8", c[3].ssid);           // görülmeyenler: yeniden eskiye
+    TEST_ASSERT_EQUAL_STRING("N1", c[9].ssid);
+    TEST_ASSERT_EQUAL_STRING("CFG", c[10].ssid);         // config görülmedi: en sonda
+    TEST_ASSERT_TRUE(c[10].fromConfig);
+}
+
+// Ekran başlığı metni WL_MAX ile tutarlı
+static void test_wl_max_metni() {
+    char b[8];
+    snprintf(b, sizeof(b), "%d", WL_MAX);
+    TEST_ASSERT_EQUAL_STRING(b, WL_MAX_STR);
 }
 
 // Web paneli tarama listesi: tekilleştirme, en güçlü RSSI, açık/şifreli, sıra
@@ -198,6 +288,9 @@ static int runAll() {
     RUN_TEST(test_plan_gorulmeyenler_yeniden_eskiye);
     RUN_TEST(test_plan_config_kayitliyla_ayni);
     RUN_TEST(test_sanitize);
+    RUN_TEST(test_v1_gecis);
+    RUN_TEST(test_plan_on_ag);
+    RUN_TEST(test_wl_max_metni);
     return UNITY_END();
 }
 

@@ -29,9 +29,25 @@ uint8_t clkViewSanitize(int v);
 // görünüme geçer; tek görünümde herhangi bir dokunma iki saate döner.
 uint8_t clkViewOnTap(uint8_t cur, uint8_t tappedBlock);
 
+// Gecikmeli NVS kaydı (web /api/clockview, şifresiz): art arda tıklamalarda her
+// seferinde flash'a yazılmasın. Değer RAM'de hemen değişir; NVS'e yalnız son
+// değişiklikten delayMs sonra ve değer kayıtlıdan farklıysa yazılır.
+struct DeferSave {
+    bool     pending;
+    uint8_t  cur, saved;
+    uint32_t lastMs;
+};
+void dsInit(DeferSave &d, uint8_t saved);
+// Yeni değer. Dönen: değer gerçekten değişti mi (aynıysa hiçbir şey yapılmaz).
+bool dsChange(DeferSave &d, uint8_t v, uint32_t nowMs);
+// Şimdi yazılmalı mı? true dönerse çağıran NVS'e yazar; saved = cur olur.
+bool dsDue(DeferSave &d, uint32_t nowMs, uint32_t delayMs);
+// Başka bir yol (ör. cihaz dokunuşu, yetkili ayar kaydı) değeri NVS'e yazdı.
+void dsSaved(DeferSave &d, uint8_t v);
+
 // Üst çubuk saati (README "Sonraki adımlar" 13):
 //   SAAT sekmesi + iki saat      -> gizli (iki saat zaten ekranda)
-//   SAAT sekmesi + yalnız UTC    -> yerel saat (kısa etiket "TA")
+//   SAAT sekmesi + yalnız UTC    -> yerel saat (kısa etiket LOCAL_TZ_SHORT, "Local")
 //   SAAT sekmesi + yalnız yerel  -> UTC
 //   diğer sekmeler               -> UTC
 enum HdrClock : uint8_t { HDR_CLK_HIDDEN = 0, HDR_CLK_UTC = 1, HDR_CLK_LOCAL = 2 };

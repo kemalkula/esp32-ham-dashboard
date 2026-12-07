@@ -43,15 +43,15 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 <nav id="tabs"><button data-t="saat" class="on">Saat</button><button data-t="yay">Yayılım</button><button data-t="dx">DX Cluster</button><button data-t="bp">Bant Planı</button><button data-t="sat">Uydu</button><button data-t="aprs">APRS</button><button data-t="set">Ayarlar</button></nav>
 <main>
 <section id="saat" class="on">
- <div class="grid"><div class="card tile clk" id="tU" title="Tıklayın: yalnız bu saat büyük gösterilir; büyük saate tıklayınca iki saate döner (cihaz ekranıyla aynı ayar)"><div class="dim">UTC</div><div class="big ac" id="cu">--:--:--</div><div class="dim" id="cud"></div></div>
- <div class="card tile clk" id="tL" title="Tıklayın: yalnız bu saat büyük gösterilir; büyük saate tıklayınca iki saate döner (cihaz ekranıyla aynı ayar)"><div class="dim" id="tzl">TA</div><div class="big" id="cl">--:--:--</div><div class="dim" id="cld"></div></div></div>
+ <div class="grid"><div class="card tile clk" id="tU" title="Tıklayın: yalnız bu saat büyük gösterilir; büyük saate tıklayınca iki saate döner (cihaz ekranıyla aynı ayar, şifre gerekmez)"><div class="dim">UTC</div><div class="big ac" id="cu">--:--:--</div><div class="dim" id="cud"></div></div>
+ <div class="card tile clk" id="tL" title="Tıklayın: yalnız bu saat büyük gösterilir; büyük saate tıklayınca iki saate döner (cihaz ekranıyla aynı ayar, şifre gerekmez)"><div class="dim" id="tzl">Local</div><div class="big" id="cl">--:--:--</div><div class="dim" id="cld"></div></div></div>
  <div class="card"><div id="sun" class="dim">Güneş bilgisi bekleniyor…</div></div>
  <div class="card"><div class="dim" style="margin-bottom:6px">Hava durumu</div><div id="wx" class="dim">Bekleniyor…</div></div>
  <div class="card"><div class="dim" style="margin-bottom:6px">Son bildirimler (uydu hatırlatması, APRS yaklaşma alarmı)</div><div id="nfl" class="dim">Bildirim yok</div></div>
 </section>
 <section id="sat">
  <div class="card dim" id="satst">Bekleniyor…</div>
- <div class="card scroll"><table><thead><tr><th>Uydu</th><th>AOS (TA)</th><th>LOS</th><th>Süre</th><th>Tepe</th><th>Yön (AOS › tepe › LOS)</th><th>Hatırlatma</th></tr></thead><tbody id="satb"></tbody></table></div>
+ <div class="card scroll"><table><thead><tr><th>Uydu</th><th>AOS Local</th><th>LOS</th><th>Süre</th><th>Tepe</th><th>Yön (AOS › tepe › LOS)</th><th>Hatırlatma</th></tr></thead><tbody id="satb"></tbody></table></div>
  <div class="card"><h3>Yerli GEO uydular (çanak yönü)</h3><table><thead><tr><th>Uydu</th><th>Yörünge</th><th>Azimut</th><th>Yükseklik</th></tr></thead><tbody id="geob"></tbody></table><div class="dim">~ = TLE yok, katalog boylamından yaklaşık.</div></div>
  <div class="card"><h3>Uydu seçimi</h3><div class="dim">"?" = durumu/frekansı kesin değil (README "Uydu geçişleri"). Grup kapalıysa uydu açık olsa da gösterilmez.</div>
   <div class="scroll"><table><thead><tr><th>Göster</th><th>Hatırlat</th><th>Uydu</th><th>NORAD</th><th>Grup</th><th>Frekans / mod</th><th>TLE</th></tr></thead><tbody id="catb"></tbody></table></div>
@@ -93,7 +93,7 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <div class="dim">Yazılımla karartma: bu kartta arka ışık yalnız aç/kapa; arka ışık kısılmaz, güç tasarrufu yok.</div></div>
   <h3>Ekran koruyucu (arka ışığı kapatır)</h3>
   <div class="row"><div><label>Dokunulmazsa kapat (<span id="ssv">-</span>)</label><input id="s_ssMin" type="range" min="0" max="60" step="1"></div>
-  <label><input type="checkbox" id="s_ntOn"> Gece kapat (TA)</label><div><label>Başlangıç</label><input id="s_ntStart" type="time"></div><div><label>Bitiş</label><input id="s_ntEnd" type="time"></div>
+  <label><input type="checkbox" id="s_ntOn"> Gece kapat (Local)</label><div><label>Başlangıç</label><input id="s_ntStart" type="time"></div><div><label>Bitiş</label><input id="s_ntEnd" type="time"></div>
   <button class="b" id="wake" type="button">Ekranı şimdi aç</button></div>
   <div class="dim">0 = kapalı. Gece aralığında 1 dk dokunulmazsa kapanır, aralık bitince kendisi açılır. Ekrana ilk dokunuş yalnız ekranı açar. Ekran: <span id="scr">-</span></div>
   <h3>Pil ölçümü</h3>
@@ -110,14 +110,14 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <div class="row"><div><label>Sunucu filtresi yarıçapı (km, 5-500)</label><input id="s_aprsRad" type="number" min="5" max="500" size="5"></div><div><label>Yaklaşma alarmı (km, 0 = kapalı, en çok 100)</label><input id="s_aprsAl" type="number" min="0" max="100" size="5"></div><div><label>Aynı istasyona tekrar alarm (dk, 1-240)</label><input id="s_aprsCd" type="number" min="1" max="240" size="5"></div><div><label>Listeden düşme (dk, 10-180)</label><input id="s_aprsAge" type="number" min="10" max="180" size="5"></div></div>
   <div class="row"><label><input type="checkbox" id="s_aprsMov"> Alarm yalnız hareket edenler</label><label><input type="checkbox" id="s_aprsXs"> Kendi çağrımı hariç tut</label><div><label>İzlenen çağrılar (virgülle; boş = hepsi; "TA1ABC" tüm SSID'ler)</label><input id="s_aprsWl" size="30" maxlength="63"></div></div>
   <h3>Bildirimler</h3>
-  <div class="row"><label><input type="checkbox" id="s_nfQOn"> Gece sessiz (TA)</label><div><label>Başlangıç</label><input id="s_nfQS" type="time"></div><div><label>Bitiş</label><input id="s_nfQE" type="time"></div><label><input type="checkbox" id="s_nfBlink"> Şerit yanıp sönsün</label></div>
+  <div class="row"><label><input type="checkbox" id="s_nfQOn"> Gece sessiz (Local)</label><div><label>Başlangıç</label><input id="s_nfQS" type="time"></div><div><label>Bitiş</label><input id="s_nfQE" type="time"></div><label><input type="checkbox" id="s_nfBlink"> Şerit yanıp sönsün</label></div>
   <div class="dim">Sessiz aralıkta bildirim yalnız listeye yazılır: ekran uyanmaz, şerit çıkmaz.</div>
   <h3>CAT (Kenwood TS-480)</h3>
   <div class="row"><label><input type="checkbox" id="s_catOn"> Açık (kapalıyken UART açılmaz)</label><div><label>Hız (baud, 8N1)</label><select id="s_catBaud"><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div><label><input type="checkbox" id="s_catWarn"> Bant dışı QSY uyarısı</label></div>
   <div class="dim" id="catst">Yalnız okuma + frekans/mod ayarı (FA/MD); yayına geçirme, güç, anten, menü komutu gönderilmez. QSY yalnız ekranda, DX spotuna dokunup onaylayarak yapılır.</div>
   <p class="row"><button class="b" id="saveS">Kaydet</button><button class="b grn" id="recon">Cluster yeniden bağlan</button></p></div>
  <div class="card"><h3>Kayıtlı Wi-Fi ağları</h3><div id="wcon" class="dim"></div>
-  <table><thead><tr><th>SSID</th><th>Son RSSI</th><th></th></tr></thead><tbody id="wl"></tbody></table>
+  <div class="scroll" style="max-height:24em;overflow-y:auto"><table><thead><tr><th>SSID</th><th>Son RSSI</th><th></th></tr></thead><tbody id="wl"></tbody></table></div>
   <div class="row" style="margin-top:8px"><button class="b" id="wscan" type="button">Ağları tara</button><span class="dim" id="wscs">Taramada bulunan bir ağı seçin: SSID kutuya dolar, yalnız şifreyi girin.</span></div>
   <div id="wsw" class="scroll" hidden><table><thead><tr><th>SSID</th><th>Sinyal</th><th>Güvenlik</th><th></th></tr></thead><tbody id="wsc"></tbody></table></div>
   <div class="row"><div><label>Yeni ağ SSID</label><input id="w_ssid" size="16"></div><div><label>Şifre</label><input id="w_pass" type="password" size="16" autocomplete="new-password"></div><button class="b" id="wadd">Ağ ekle</button></div>
@@ -130,7 +130,7 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 </main><div id="msg"></div>
 <div id="pwm" class="mod" hidden><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="pwmT"><h3 id="pwmT">Ayar şifresi</h3><div class="dim">Bu işlem için şifre gerekli (kullanıcı admin).</div><input id="pwmI" type="password" autocomplete="current-password"><div id="pwmE" class="err"></div><p class="row"><button class="b" id="pwmOk" type="button">Tamam</button><button class="b red" id="pwmNo" type="button">İptal</button></p></div></div>
 <script>
-const $=id=>document.getElementById(id);let clockOff=0,tzOff=180,st=null;
+const $=id=>document.getElementById(id);let clockOff=0,tzOff=180,st=null,tzS='Local';   // tzS: yerel saat kısa etiketi (/api/state tzShort)
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',3500)}
 async function get(u){const r=await fetch(u,{cache:'no-store'});return r.json()}
@@ -143,6 +143,12 @@ const AMZ_MIN=1,AMZ_MAX=16;
 function amClamp(v,R){const z=Math.min(AMZ_MAX,Math.max(AMZ_MIN,+v.z||1)),lim=R*(1-1/z),d=Math.hypot(v.ox,v.oy),k=d>lim?(lim>0?lim/d:0):1;return{z,ox:v.ox*k,oy:v.oy*k}}
 function amZoomAt(v,f,px,py,cx,cy,s0,R){const s=s0*v.z,x=v.ox+(px-cx)/s,y=v.oy-(py-cy)/s,z=Math.min(AMZ_MAX,Math.max(AMZ_MIN,v.z*f)),s2=s0*z;return amClamp({z,ox:x-(px-cx)/s2,oy:y+(py-cy)/s2},R)}
 function amPanBy(v,dx,dy,s0,R){const s=s0*v.z;return amClamp({z:v.z,ox:v.ox-dx/s,oy:v.oy+dy/s},R)}
+// APRS harita görünümü localStorage'da (yalnız ölçek/kaydırma + hangi filtre yarıçapı için; şifre DEĞİL).
+// Bozuk, başka yarıçapa ait ya da sınır dışı ölçekte null -> çağıran varsayılana döner.
+function amViewStr(v,R){return JSON.stringify({R,z:+v.z.toFixed(3),ox:+v.ox.toFixed(3),oy:+v.oy.toFixed(3)})}
+function amViewLoad(str,R){let o;try{o=JSON.parse(str)}catch(e){return null}
+ if(!o||typeof o!='object'||o.R!==R||![o.z,o.ox,o.oy].every(Number.isFinite)||o.z<AMZ_MIN||o.z>AMZ_MAX)return null;
+ return amClamp({z:o.z,ox:o.ox,oy:o.oy},R)}
 /*SAF-SON*/
 // Şifre: sorulduğu yerde modal pencere; doğruysa bu sekmenin oturum belleğinde
 // (sessionStorage) kalır, localStorage'a YAZILMAZ. 401 gelirse silinip yeniden sorulur.
@@ -169,15 +175,16 @@ function fmt(d){return d.toISOString().substr(11,8)}
 function tick(){if(!st)return;const now=new Date(Date.now()+clockOff);const loc=new Date(now.getTime()+tzOff*60000);
  if(!st.synced){$('cu').textContent=$('cl').textContent='--:--:--';$('hutc').textContent='--:-- UTC';return}
  const u=fmt(now),l=fmt(loc),hm=hdrMode(cur()=='saat',clkView);$('cu').textContent=u;$('cl').textContent=l;
- $('hutc').textContent=hm==0?'':hm==2?l.substr(0,5)+' '+(st.tzLabel||'TA'):u.substr(0,5)+' UTC';
+ $('hutc').textContent=hm==0?'':hm==2?l.substr(0,5)+' '+tzS:u.substr(0,5)+' UTC';
  const dd=d=>days[d.getUTCDay()]+' '+String(d.getUTCDate()).padStart(2,'0')+'.'+String(d.getUTCMonth()+1).padStart(2,'0')+'.'+d.getUTCFullYear();
  $('cud').textContent=dd(now);$('cld').textContent=dd(loc)}
 // SAAT görünümü (cihazdaki Settings.clockView, NVS): 0 iki saat, 1 yalnız UTC, 2 yalnız yerel
 let clkView=0;
 function clkApply(){$('tU').classList.toggle('solo',clkView==1);$('tL').classList.toggle('solo',clkView==2);$('tU').hidden=clkView==2;$('tL').hidden=clkView==1}
-async function clkTap(t){const nv=clkOnTap(clkView,t);try{await post('/api/settings',{clockView:nv});clkView=nv;clkApply();tick()}catch(e){}}
+// Saate tıklama şifresizdir (/api/clockview yalnız görünümü değiştirir; cihaz NVS'e gecikmeli yazar)
+async function clkTap(t){const nv=clkOnTap(clkView,t);try{const r=await fetch('/api/clockview',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({clockView:nv})});if(!r.ok)throw 0;clkView=nv;clkApply();tick()}catch(e){msg('Saat görünümü değiştirilemedi')}}
 $('tU').onclick=()=>clkTap(1);$('tL').onclick=()=>clkTap(2);
-async function loadState(){try{st=await get('/api/state');clockOff=st.epoch*1000-Date.now();tzOff=st.tzOffsetMin;$('tzl').textContent=st.tzLabel;if(st.clockView!=null&&st.clockView!=clkView){clkView=st.clockView;clkApply()}
+async function loadState(){try{st=await get('/api/state');clockOff=st.epoch*1000-Date.now();tzOff=st.tzOffsetMin;tzS=st.tzShort||'Local';$('tzl').textContent=st.tzLabel;if(st.clockView!=null&&st.clockView!=clkView){clkView=st.clockView;clkApply()}
  $('hcall').textContent=st.call+'  '+st.loc;$('hst').textContent='Wi-Fi: '+st.wifi.stateText+(st.wifi.ssid?' ('+st.wifi.ssid+', '+st.wifi.rssi+' dBm)':'')+' · DXC: '+st.cluster.stateText+(st.screenOn===false?' · Ekran kapalı':'');if($('scr'))$('scr').textContent=st.screenOn?'açık':'kapalı (ekran koruyucu)';
  const b=st.battery||{};const bt=b.enabled?(b.pct==null?'Pil: --':'Pil: %'+b.pct)+' ('+(b.mv/1000).toFixed(2)+' V, '+b.statusText+')':'';if(bt)$('hst').textContent+=' · '+bt;if($('batv'))$('batv').textContent=bt||'Ölçüm kapalı';
  $('sys').innerHTML='IP: '+esc(st.wifi.ip)+' · Çalışma: '+Math.floor(st.uptime/3600)+' sa '+Math.floor(st.uptime%3600/60)+' dk<br>Boş dahili RAM: '+Math.round(st.heapInt/1024)+' KB (en düşük '+Math.round(st.heapIntMin/1024)+' KB) · PSRAM: '+Math.round(st.psram/1024)+' KB'}catch(e){$('hst').textContent='Bağlantı yok'}}
@@ -189,11 +196,11 @@ async function loadWeather(){const w=await get('/api/weather');const r=x=>x==nul
   +'<div>En düşük '+r(w.tMin)+'° · En yüksek '+r(w.tMax)+'°<br>Yağış olasılığı (bugün) '+(w.popMax==null?'-':'%'+w.popMax)+'<br>Rüzgâr '+(w.windKmh==null?'-':Math.round(w.windKmh)+' km/s '+esc(w.windDirText)+' ('+w.windDir+'°)')+'<br>Nem '+(w.humidity==null?'-':'%'+w.humidity)+' · Basınç '+(w.pressure==null?'-':Math.round(w.pressure)+' hPa')+'</div>'
   +'<div class="wxh">'+w.hours.map(x=>'<div><div class="dim">'+esc(x.t)+'</div><div style="font-size:20px">'+r(x.temp)+'°</div><div class="dim" title="'+esc(x.text)+'">'+(x.pop==null?'-':'%'+x.pop)+'</div><div class="wxe" title="'+esc(x.text)+'">'+esc(x.emoji||'')+'</div></div>').join('')+'</div></div>'}
  const st=!w.lastTry?'Bekleniyor · ':w.error?'<span style="color:var(--poor)">'+(w.valid?'Güncellenemedi: ':'Alınamadı: ')+esc(w.error)+'</span> · ':'';
- h+='<div class="dim" style="margin-top:6px">'+st+'Son güncelleme: '+(w.fetchedAt?hm(w.fetchedAt)+' TA':'-')+' · Yenileme '+w.refreshMin+' dk · Kaynak: <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:var(--ac)">Open-Meteo.com</a> (CC BY 4.0)</div>';
+ h+='<div class="dim" style="margin-top:6px">'+st+'Son güncelleme: '+(w.fetchedAt?hm(w.fetchedAt)+' '+tzS:'-')+' · Yenileme '+w.refreshMin+' dk · Kaynak: <a href="https://open-meteo.com/" target="_blank" rel="noopener" style="color:var(--ac)">Open-Meteo.com</a> (CC BY 4.0)</div>';
  $('wx').innerHTML=h}
 function sunText(s){if(!s||!s.valid)return'Saat senkron değil ya da lokatör geçersiz.';
  if(s.status!='ok')return s.status=='up'?'Güneş bugün batmıyor':'Güneş bugün doğmuyor';
- const t=x=>x?x.local+' TA ('+x.utc+' UTC)':'-';
+ const t=x=>x?x.local+' '+tzS+' ('+x.utc+' UTC)':'-';
  return '<b>Gün doğumu</b> '+t(s.rise)+' · <b>Gün batımı</b> '+t(s.set)+'<br>Sivil alacakaranlık: '+t(s.dawn)+' – '+t(s.dusk)+'<br>Güneş yüksekliği '+s.elev+'° · <b class="ac">'+esc(s.gray)+'</b> <span class="dim">(gray line: -6°…+6°)</span>'}
 async function loadSolar(){const s=await get('/api/solar');$('sun').innerHTML=sunText(s.sun);
  const tl=[['SFI',s.sfi],['SN',s.ssn],['A',s.a],['K',s.k],['X-RAY',s.xray||null]];
@@ -238,7 +245,7 @@ async function loadSettings(){const s=await get('/api/settings');['call','loc','
  ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge','aprsWl','nfQS','nfQE'].forEach(k=>$('s_'+k).value=s[k]);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>$('s_'+k).checked=s[k]);$('s_catBaud').value=String(s.catBaud);
  $('catst').textContent='Durum: '+(s.catState||'-')+(s.catHz?' · '+(s.catHz/1e6).toFixed(6).replace(/(\.\d{3})(\d{3})$/,'$1.$2')+' MHz '+s.catMode:'')+(s.catId?' · ID '+String(s.catId).padStart(3,'0'):'')+' · Yalnız okuma + FA/MD; yayına geçirme komutu gönderilmez. QSY yalnız ekranda (DX spotuna dokun, onayla).';
  $('s_bright').min=s.brightMin;$('s_bright').value=s.bright;brVis();
- const w=await get('/api/wifi');$('wcon').textContent=w.connected?'Bağlı: '+w.connected:'Bağlı değil';
+ const w=await get('/api/wifi');$('wcon').textContent=(w.connected?'Bağlı: '+w.connected:'Bağlı değil')+' · kayıtlı '+w.nets.length+'/'+(w.max||10)+' (dolunca en eski çıkar)';
  $('wl').innerHTML=w.nets.map(n=>'<tr><td>'+esc(n.ssid)+(n.ssid==w.connected?' <span class="ac">(bağlı)</span>':'')+'</td><td>'+(n.rssi==null?'görülmedi':n.rssi+' dBm')+'</td><td><button class="b red" data-s="'+esc(n.ssid)+'">Sil</button></td></tr>').join('')||'<tr><td colspan=3 class="dim">Kayıtlı ağ yok</td></tr>';
  $('wl').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(!confirm('"'+b.dataset.s+'" silinsin mi?'))return;try{await post('/api/wifi/delete',{ssid:b.dataset.s});msg('Silindi');loadSettings()}catch(e){}})}
 function brVis(){$('brv').textContent='%'+$('s_bright').value}$('s_bright').oninput=brVis;
@@ -275,7 +282,7 @@ $('portal').onclick=async()=>{if(!confirm('Kurulum portalı açılsın mı? Web 
 const hmL=t=>new Date((t+tzOff*60)*1000).toISOString().substr(11,5);
 let catDirty=false;
 async function loadSat(full){const j=await get('/api/sat');
- $('satst').textContent='TLE '+j.tleOk+'/'+j.cat.length+' · Celestrak çekimi '+(j.tleFetchedAt?hmL(j.tleFetchedAt)+' TA':'-')+' · en düşük tepe '+j.satEl+'° · hatırlatma '+j.satRmin+' dk önce'+(j.computing?' · hesaplanıyor…':'')+(j.error?' · son hata: '+j.error:'');
+ $('satst').textContent='TLE '+j.tleOk+'/'+j.cat.length+' · Celestrak çekimi '+(j.tleFetchedAt?hmL(j.tleFetchedAt)+' '+tzS:'-')+' · en düşük tepe '+j.satEl+'° · hatırlatma '+j.satRmin+' dk önce'+(j.computing?' · hesaplanıyor…':'')+(j.error?' · son hata: '+j.error:'');
  const rem={};j.cat.forEach(c=>rem[c.i]=c.rem);
  $('satb').innerHTML=j.passes.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+(p.live?'<b style="color:var(--good)">ŞİMDİ</b>':hmL(p.aos))+'</td><td>'+hmL(p.los)+'</td><td>'+Math.round((p.los-p.aos)/60)+' dk</td><td>'+p.maxEl+'°</td><td>'+p.dAos+' › '+p.dMax+' › '+p.dLos+' ('+p.azAos+'° › '+p.azLos+'°)</td><td>'+(rem[p.i]?'açık':'')+'</td></tr>').join('')||'<tr><td colspan=7 class="dim">'+(j.tleOk?(j.computing?'Hesaplanıyor…':'24 saatte uygun geçiş yok'):'TLE bekleniyor')+'</td></tr>';
  $('geob').innerHTML=j.cat.filter(c=>c.grp==3&&c.active).map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+c.geoLon+'°D</td><td>'+(c.az==null?'-':(c.approx?'~':'')+c.az+'°')+'</td><td>'+(c.el==null?'-':c.el+'°')+'</td></tr>').join('')||'<tr><td colspan=4 class="dim">Grup kapalı</td></tr>';
@@ -307,10 +314,11 @@ function amCover(c,la,lo,R){const b=c.box;if(!(la>=b[0]&&la<=b[1]&&lo>=b[2]&&lo<
  return(la-d>=b[0]&&la+d<=b[1]&&lo-dl>=b[2]&&lo+dl<=b[3])?2:1}
 // Yakınlaştırma/kaydırma (yalnız tarayıcıda): amV.z ölçek çarpanı (1-16), amV.ox/oy görünüm
 // merkezinin istasyondan uzaklığı (km, doğu/kuzey). Filtre yarıçapı değişince sıfırlanır.
+// Görünüm tarayıcıda saklanır (localStorage 'amView'), sayfa yeniden açılınca kaldığı yerden.
 let amV={z:1,ox:0,oy:0},amR=0,amLastJ=null,amRaf=0;
 function amRedraw(){if(amRaf||!amLastJ)return;amRaf=requestAnimationFrame(()=>{amRaf=0;amDraw(amLastJ).catch(()=>{})})}
 function amGeom(){const cv=$('amap'),rp=Math.min(cv.width,cv.height)/2-12;return{cx:cv.width/2,cy:cv.height/2,s0:rp/Math.max(1,amR||1),R:Math.max(1,amR||1)}}
-function amSet(v){amV=v;const cv=$('amap');cv.style.touchAction=v.z>1?'none':'pan-y';cv.style.cursor=v.z>1?'grab':'';$('amZl').textContent='×'+(Math.round(v.z*10)/10);amRedraw()}
+function amSet(v){amV=v;if(amR){try{localStorage.setItem('amView',amViewStr(v,amR))}catch(e){}}const cv=$('amap');cv.style.touchAction=v.z>1?'none':'pan-y';cv.style.cursor=v.z>1?'grab':'';$('amZl').textContent='×'+(Math.round(v.z*10)/10);amRedraw()}
 function amZoomBtn(f){const g=amGeom();amSet(amZoomAt(amV,f,g.cx,g.cy,g.cx,g.cy,g.s0,g.R))}
 $('amIn').onclick=()=>amZoomBtn(1.5);$('amOut').onclick=()=>amZoomBtn(1/1.5);$('amRst').onclick=()=>amSet({z:1,ox:0,oy:0});
 (()=>{const cv=$('amap'),pts=new Map();let pinch=null;
@@ -324,7 +332,8 @@ $('amIn').onclick=()=>amZoomBtn(1.5);$('amOut').onclick=()=>amZoomBtn(1/1.5);$('
    let v=amPanBy(amV,m[0]-pinch.m[0],m[1]-pinch.m[1],g.s0,g.R);if(pinch.d>10&&d>10)v=amZoomAt(v,d/pinch.d,m[0],m[1],g.cx,g.cy,g.s0,g.R);pinch={d,m};amSet(v)}});
  const up=e=>{pts.delete(e.pointerId);pinch=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up)})();
 async function amDraw(j){amLastJ=j;const cv=$('amap'),x=cv.getContext('2d'),W=cv.width,H=cv.height,cx=W/2,cy=H/2,rp=Math.min(W,H)/2-12,R=Math.max(1,j.rad);
- if(R!==amR){const first=!amR;amR=R;if(!first||amV.z!=1)amSet({z:1,ox:0,oy:0})}
+ if(R!==amR){const first=!amR;amR=R;let v=null;   // ilk çizimde kayıtlı görünüm; yarıçap değişince sıfır (kayıt da)
+  if(first){try{v=amViewLoad(localStorage.getItem('amView'),R)}catch(e){}}amSet(v||{z:1,ox:0,oy:0})}
  const z=amV.z,s=rp/R*z,ox=cx-amV.ox*s,oy=cy+amV.oy*s,rr=rp*z;   // (ox,oy): istasyonun tuvaldeki yeri, rr: dış halka
  const P=(la,lo)=>{const p=amProj(j.myLat,j.myLon,la,lo);return[ox+p[0]*s,oy-p[1]*s]};
  x.globalAlpha=1;x.fillStyle='#161c24';x.fillRect(0,0,W,H);x.beginPath();x.arc(ox,oy,rr,0,7);x.fillStyle='#0d1824';x.fill();
@@ -353,7 +362,7 @@ async function amDraw(j){amLastJ=j;const cv=$('amap'),x=cv.getContext('2d'),W=cv
  $('aminfo').innerHTML='Merkez '+esc(j.loc)+' (artı) · halkalar '+rs.map(r=>Math.round(r*10)/10).join(' / ')+' km (dış halka = filtre yarıçapı) · <span style="color:#c99a06">sarı halka</span>: alarm '+(j.al?j.al+' km'+(j.al>R?' (harita dışı)':''):'kapalı')+' · mavi: hareketli, beyaz: sabit, soluk: eski · '+pts.length+' istasyon'+(out?' (+'+out+' halka dışı)':'')+(hid?' (+'+hid+' görünüm dışı)':'')+(z>1?' · yakınlaştırma ×'+(Math.round(z*10)/10):'')+' · '
   +(cov==0?'<span style="color:var(--poor)">Bu bölge için kıyı verisi yok</span>':cov==1?'<span style="color:#c99a06">Kıyı verisi kısmi</span> (Natural Earth 1:10m)':'Kıyı: Natural Earth 1:10m (kamu malı)')}
 async function loadNotify(){const j=await get('/api/notify');
- $('nfl').innerHTML=j.items.map(n=>'<div>'+hmL(n.t)+' TA · <b>'+esc(n.kind)+'</b> · '+esc(n.text)+(n.quiet?' <span class="dim">(sessiz)</span>':'')+'</div>').join('')||'Bildirim yok'}
+ $('nfl').innerHTML=j.items.map(n=>'<div>'+hmL(n.t)+' '+tzS+' · <b>'+esc(n.kind)+'</b> · '+esc(n.text)+(n.quiet?' <span class="dim">(sessiz)</span>':'')+'</div>').join('')||'Bildirim yok'}
 function cur(){return document.querySelector('nav button.on').dataset.t}
 // Yoklama (2026-12-07, ekran titremesi): her 10 sn yalnız küçük /api/state çekilir; sekmenin
 // verisi yalnız cihazdaki sürüm sayacı değiştiyse ya da en çok "maxAge" geçtiyse yeniden

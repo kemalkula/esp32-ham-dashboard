@@ -156,9 +156,7 @@ static bool haveConfigNet() {
 }
 
 static bool haveAnyNet() {
-    WlList l;
-    wifiStoreGet(l);
-    return l.count > 0 || haveConfigNet();
+    return wifiStoreCount() > 0 || haveConfigNet();   // liste kopyalanmaz (1 KB yığın)
 }
 
 // Bir tur: tara, aday sırasını çıkar (lib/wifilist wlPlan), sırayla dene.
@@ -166,8 +164,14 @@ static bool haveAnyNet() {
 static bool connectRound(uint32_t attempt) {
     static char    names[SCAN_MAX][WL_SSID_MAX + 1];   // görev yığınında değil
     static WlScan  scan[SCAN_MAX];
-    static WlCand  cand[WL_MAX + 1];
-    WlList l;
+    // WL_MAX 10 olunca liste kopyası ~1 KB, aday dizisi ~1,1 KB: ikisi de PSRAM'de, bir kez
+    // ayrılır (yalnız Wi-Fi görevi kullanır). Ayrılamazsa dahili yığına düşülmez, tur atlanır.
+    static WlList *lp = nullptr;
+    static WlCand *cand = nullptr;
+    if (!lp)   lp   = (WlList *)heap_caps_malloc(sizeof(WlList), MALLOC_CAP_SPIRAM);
+    if (!cand) cand = (WlCand *)heap_caps_malloc(sizeof(WlCand) * (WL_MAX + 1), MALLOC_CAP_SPIRAM);
+    if (!lp || !cand) { Serial.println("[WiFi] PSRAM ayrilamadi, tur atlandi"); vTaskDelay(pdMS_TO_TICKS(1000)); return false; }
+    WlList &l = *lp;
     wifiStoreGet(l);
 
     WiFi.disconnect(false);
@@ -183,19 +187,22 @@ static bool connectRound(uint32_t attempt) {
     WiFi.scanDelete();
     wifiStoreSetScan(scan, ns);
     size_t nc = wlPlan(l, haveConfigNet() ? WIFI_SSID : nullptr, WIFI_PASS, scan, ns, cand, WL_MAX + 1);
+    memset(lp, 0, sizeof(WlList));                     // şifre kopyası PSRAM'de kalmasın (adaylar yeterli)
     Serial.printf("[WiFi] Tur %u: taramada %d ag, %u aday\n", (unsigned)attempt, n, (unsigned)nc);
+    bool ok = false;
     for (size_t i = 0; i < nc; i++) {
-        if (g_portalRequested) return false;
+        if (g_portalRequested) break;
         if (cand[i].rssi != WL_RSSI_NONE)
             Serial.printf("[WiFi] '%s' deneniyor (RSSI %d)%s\n", cand[i].ssid, cand[i].rssi, cand[i].fromConfig ? " [config.h]" : "");
         else
             Serial.printf("[WiFi] '%s' deneniyor (taramada yok)%s\n", cand[i].ssid, cand[i].fromConfig ? " [config.h]" : "");
-        WiFi.begin(cand[i].ssid, cand[i].pass);
-        if (waitConnected(20000)) return true;
+        WiFi.begin(cand[i].ssid, cand[i].pass);         // sürücü kendi kopyasını alır
+        if (waitConnected(20000)) { ok = true; break; }
         WiFi.disconnect(false);
         vTaskDelay(pdMS_TO_TICKS(200));
     }
-    return false;
+    memset(cand, 0, sizeof(WlCand) * (WL_MAX + 1));   // aday şifreleri de sıfırlanır
+    return ok;
 }
 
 // ---------------------------------------------------------------------

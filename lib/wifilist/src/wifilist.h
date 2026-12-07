@@ -8,7 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define WL_MAX       5
+#define WL_MAX       10     // 2026-12-07: 5 -> 10 (eski 5'lik NVS kaydı wlFromV1 ile taşınır)
+#define WL_MAX_STR   "10"   // ekran metni için; WL_MAX ile aynı tutulmalı (testte denetlenir)
 #define WL_SSID_MAX  32
 #define WL_PASS_MAX  64
 
@@ -23,6 +24,18 @@ struct WlList {
     uint32_t nextSeq;
     WlEntry  e[WL_MAX];
 };
+
+// Eski (2026-12-07 öncesi) NVS biçimi: aynı alanlar, 5 kayıt. NVS'te ikili blob
+// olarak "list" anahtarında durur; yeni biçim ayrı anahtarda (wifi_store.cpp).
+#define WL_MAX_V1 5
+struct WlListV1 {
+    uint8_t  count;
+    uint32_t nextSeq;
+    WlEntry  e[WL_MAX_V1];
+};
+// Eski blob -> yeni liste. Boyut sizeof(WlListV1) değilse false (out boş).
+// Bozuk alanlar wlSanitize ile düzeltilir; sıra (seq) korunur.
+bool wlFromV1(const void *blob, size_t n, WlList &out);
 
 void wlInit(WlList &l);
 // SSID 1-32 bayt; şifre boş (açık ağ) ya da 8-63 karakter / 64 hex

@@ -44,6 +44,9 @@
 #ifndef WEB_PASS
 #define WEB_PASS "telsiz73"
 #endif
+#ifndef LOCAL_TZ_SHORT
+#define LOCAL_TZ_SHORT "Local"   // eski config.h'ler için
+#endif
 #ifndef WEB_HOSTNAME
 #define WEB_HOSTNAME "telsiz-panosu"
 #endif
@@ -152,6 +155,7 @@ static void hState() {
     jwKInt(w, "epoch", (long)time(nullptr));
     jwKBool(w, "synced", g_timeSynced);
     jwKStr(w, "tzLabel", LOCAL_TZ_LABEL);
+    jwKStr(w, "tzShort", LOCAL_TZ_SHORT);         // kısa etiket ("Local"); saat soneklerinde
     jwKInt(w, "tzOffsetMin", LOCAL_OFFSET_MIN);
     jwKey(w, "wifi");
     jwObjOpen(w);
@@ -545,7 +549,7 @@ static void putSettings(JsonW &w, const Settings &s) {
     jwKInt(w, "ssMax", SS_MAX_MIN);
     jwKBool(w, "ntOn", s.ntOn);
     snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.ntStart / 60), (unsigned)(s.ntStart % 60));
-    jwKStr(w, "ntStart", hm);            // TA yerel "HH:MM"
+    jwKStr(w, "ntStart", hm);            // yerel saat "HH:MM"
     snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.ntEnd / 60), (unsigned)(s.ntEnd % 60));
     jwKStr(w, "ntEnd", hm);
     jwKBool(w, "batOn", s.batOn);        // pil ölçümü (IO6), varsayılan kapalı
@@ -800,9 +804,23 @@ static void hSettingsPost() {
 // ---------------------------------------------------------------------
 //  /api/wifi  GET liste, POST /api/wifi/add, POST /api/wifi/delete
 // ---------------------------------------------------------------------
+// Kayıtlı liste kopyası PSRAM'de (WL_MAX 10: ~1 KB; web görevi yığını 6 KB, dahili).
+// Kopyada şifreler de olduğu için bırakırken sıfırlanır.
+static WlList *wlCopyPs() {
+    WlList *l = (WlList *)heap_caps_malloc(sizeof(WlList), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (l) wifiStoreGet(*l);
+    return l;
+}
+static void wlFreePs(WlList *l) {
+    if (!l) return;
+    memset(l, 0, sizeof(*l));
+    heap_caps_free(l);
+}
+
 static void hWifiGet() {
-    WlList l;
-    wifiStoreGet(l);
+    WlList *lp = wlCopyPs();
+    if (!lp) { sendErr(500, "bellek yetmedi"); return; }
+    const WlList &l = *lp;
     JsonW w;
     jwInit(w, s_json, JSON_CAP);
     jwObjOpen(w);
@@ -820,6 +838,7 @@ static void hWifiGet() {
     }
     jwArrClose(w);
     jwObjClose(w);
+    wlFreePs(lp);
     sendJson(w);
 }
 
@@ -855,8 +874,8 @@ static void hWifiScan() {
     uint8_t st = WSCAN_IDLE;
     uint32_t age = 0;
     int n = wifiScanGet(items, WIFI_SCAN_MAX, &st, &age);
-    WlList saved;
-    wifiStoreGet(saved);
+    WlList *saved = wlCopyPs();
+    if (!saved) { heap_caps_free(items); sendErr(500, "bellek yetmedi"); return; }
     static const char *ST_TXT[] = {"idle", "running", "done", "failed"};
     JsonW w;
     jwInit(w, s_json, JSON_CAP);
@@ -871,12 +890,12 @@ static void hWifiScan() {
         jwKStr(w, "ssid", items[i].ssid);
         jwKInt(w, "rssi", items[i].rssi);
         jwKBool(w, "open", items[i].open);
-        jwKBool(w, "saved", wlFind(saved, items[i].ssid) >= 0);
+        jwKBool(w, "saved", wlFind(*saved, items[i].ssid) >= 0);
         jwObjClose(w);
     }
     jwArrClose(w);
     jwObjClose(w);
-    memset(&saved, 0, sizeof(saved));   // kayıtlı şifrelerin kopyası yığında kalmasın
+    wlFreePs(saved);                    // kayıtlı şifrelerin kopyası sıfırlanıp bırakılır
     heap_caps_free(items);
     sendJson(w);
 }
@@ -906,6 +925,42 @@ static void hClusterReconnect() {
 
 // POST /api/screen/wake: ekran koruyucuyu kapat (arka ışığı aç). I2C'ye bu
 // görevden dokunulmaz: bayrak LVGL görevinde (ui.cpp scrTick) uygulanır.
+// POST /api/clockview  (ŞİFRESİZ, kullanıcı isteği 2026-12-07): yalnız SAAT görünümü
+// (clockView 0 iki saat, 1 yalnız UTC, 2 yalnız yerel). Cihazda saate dokunmakla aynı
+// ayar. Ekran hemen değişir (RAM + g_settingsVersion); NVS'e yalnız son tıklamadan
+// CLKV_SAVE_MS sonra ve değer kayıtlıdan farklıysa yazılır (flash aşınmasın; LAN'dan
+// art arda istek gelse de en çok bir yazma). Yazma web görevinde (dahili yığın),
+// mevcut settingsSave() yoluyla: webTask -> clkvFlush().
+static const uint32_t CLKV_SAVE_MS = 3000;
+static DeferSave s_clkv;
+static bool      s_clkvInit = false;
+
+static void hClockView() {
+    long long v;
+    if (!parseUIntRange(argStr("clockView"), 0, 2, &v)) { sendErr(400, "clockView 0, 1 ya da 2 olmalı"); return; }
+    Settings s = settingsGet();
+    if (!s_clkvInit) { dsInit(s_clkv, s.clockView); s_clkvInit = true; }
+    if (s_clkv.cur != s.clockView) dsSaved(s_clkv, s.clockView);   // cihazda dokunuldu (o yol kaydetti)
+    if (dsChange(s_clkv, clkViewSanitize((int)v), millis())) {
+        s.clockView = s_clkv.cur;
+        settingsApply(s, false);                 // yalnız RAM: arayüz hemen değişir
+    }
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKBool(w, "ok", true);
+    jwKInt(w, "clockView", s_clkv.cur);
+    jwObjClose(w);
+    sendJson(w);
+}
+
+static void clkvFlush() {
+    if (!s_clkvInit || !dsDue(s_clkv, millis(), CLKV_SAVE_MS)) return;
+    if (settingsGet().clockView != s_clkv.saved) return;   // bu arada başka yol değiştirdi ve kaydetti
+    settingsSave();
+    Serial.printf("[WEB] Saat gorunumu kaydedildi (%u)\n", (unsigned)s_clkv.saved);
+}
+
 static void hScreenWake() {
     if (!checkAuth()) return;
     g_screenWakeRequest = true;
@@ -1105,6 +1160,7 @@ static void setupRoutes() {
     s_srv->on("/api/portal", HTTP_POST, hPortal);
     s_srv->on("/api/cluster/reconnect", HTTP_POST, hClusterReconnect);
     s_srv->on("/api/screen/wake", HTTP_POST, hScreenWake);
+    s_srv->on("/api/clockview", HTTP_POST, hClockView);   // şifresiz (yalnız saat görünümü)
     s_srv->on("/api/sat", HTTP_GET, hSat);
     s_srv->on("/api/notify", HTTP_GET, hNotify);
     s_srv->on("/api/aprs", HTTP_GET, hAprs);
@@ -1145,6 +1201,7 @@ static void webTask(void *) {
             Serial.printf("[WEB] Web paneli: http://%s/  http://%s.local/%s\n", ip, WEB_HOSTNAME, s_mdnsUp ? "" : " (mDNS baslatilamadi)");
         }
         s_srv->handleClient();
+        clkvFlush();
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 }

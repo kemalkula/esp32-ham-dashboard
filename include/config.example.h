@@ -31,8 +31,8 @@
 #define NTP_SERVER1         "pool.ntp.org"
 #define NTP_SERVER2         "time.google.com"
 #define LOCAL_TZ            "<+03>-3"     // POSIX TZ: Türkiye, sabit UTC+3 (yaz saati yok)
-#define LOCAL_TZ_LABEL      "TA (UTC+3)"
-#define LOCAL_TZ_SHORT      "TA"          // üst çubukta yerel saatin kısa etiketi
+#define LOCAL_TZ_LABEL      "Local (UTC+3)"
+#define LOCAL_TZ_SHORT      "Local"        // üst çubukta yerel saatin kısa etiketi
 
 // ---------------- Açılış ekranı (operatör bilgisi) ----------------
 // Yalnız VARSAYILAN değerlerdir: asıl değerler AYARLAR sekmesinden ya da web

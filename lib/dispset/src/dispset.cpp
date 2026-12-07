@@ -21,6 +21,32 @@ uint8_t clkViewOnTap(uint8_t cur, uint8_t tapped) {
     return clkViewSanitize(tapped);
 }
 
+void dsInit(DeferSave &d, uint8_t saved) {
+    d.pending = false;
+    d.cur = d.saved = saved;
+    d.lastMs = 0;
+}
+
+bool dsChange(DeferSave &d, uint8_t v, uint32_t nowMs) {
+    if (v == d.cur) return false;
+    d.cur = v;
+    d.lastMs = nowMs;
+    d.pending = d.cur != d.saved;              // kayıtlı değere geri dönüldüyse yazma yok
+    return true;
+}
+
+bool dsDue(DeferSave &d, uint32_t nowMs, uint32_t delayMs) {
+    if (!d.pending || (uint32_t)(nowMs - d.lastMs) < delayMs) return false;   // taşmaya dayanıklı
+    d.pending = false;
+    d.saved = d.cur;
+    return true;
+}
+
+void dsSaved(DeferSave &d, uint8_t v) {
+    d.cur = d.saved = v;
+    d.pending = false;
+}
+
 uint8_t ssClampMin(int m) {
     if (m < 0) return 0;
     if (m > SS_MAX_MIN) return SS_MAX_MIN;
@@ -61,8 +87,8 @@ int ssParseHHMM(const char *s) {
 uint8_t hdrClockMode(bool onClockTab, uint8_t clockView) {
     if (!onClockTab) return HDR_CLK_UTC;
     switch (clkViewSanitize(clockView)) {
-        case CLK_UTC:   return HDR_CLK_LOCAL;   // büyük saat UTC -> üstte TA
-        case CLK_LOCAL: return HDR_CLK_UTC;     // büyük saat TA  -> üstte UTC
+        case CLK_UTC:   return HDR_CLK_LOCAL;   // büyük saat UTC -> üstte yerel
+        case CLK_LOCAL: return HDR_CLK_UTC;     // büyük saat yerel -> üstte UTC
         default:        return HDR_CLK_HIDDEN;  // iki saat ekranda
     }
 }

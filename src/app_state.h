@@ -29,7 +29,7 @@ struct Settings {
     // Ekran koruyucu (lib/dispset ss*): arka ışığı CH422G EXIO2 ile kapatır
     uint8_t  ssMin;          // dokunulmazsa kapat: 0 = kapalı, 1..60 dk (varsayılan 0)
     bool     ntOn;           // gece aralığında kapat (varsayılan kapalı)
-    uint16_t ntStart, ntEnd; // gece aralığı, yerel (TA) gün dakikası 0..1439
+    uint16_t ntStart, ntEnd; // gece aralığı, yerel (Local) gün dakikası 0..1439
     bool     batOn;          // pil ölçümü (IO6, dış bölücü gerekir); varsayılan KAPALI
     // ---- 2026-12-06: gray line haritası, uydu geçişleri, APRS-IS, bildirim ----
     // NVS anahtarları (en çok 15 karakter) app_state.cpp'de; sınırlar lib'lerde.
@@ -119,8 +119,9 @@ void settingsLoad();     // NVS -> g_settings (yoksa config.h varsayılanları)
 void settingsSave();     // g_settings -> NVS
 Settings settingsGet();  // kilitli kopya
 // Kilitli güncelleme + NVS + sürüm artışı. cluster bilgisi değiştiyse
-// cluster yeniden bağlanır.
-void settingsApply(const Settings &s);
+// cluster yeniden bağlanır. save=false: yalnız RAM + sürüm (NVS'e sonra
+// settingsSave() ile yazılır; web /api/clockview gecikmeli kaydı için).
+void settingsApply(const Settings &s, bool save = true);
 
 // ---- DX spot halkası (en yeni üstte), PSRAM'de, g_dataMutex altında ----
 #define SPOT_RING 60

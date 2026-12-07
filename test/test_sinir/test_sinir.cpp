@@ -97,12 +97,14 @@ static void test_json_ssid_kacis() {
 static void test_wifilist_dolu_listede_en_eski_duser() {
     WlList l;
     wlInit(l);
-    const char *n[5] = {"ev", "is", "tel", "yazlik", "kamp"};
-    for (int i = 0; i < 5; i++) TEST_ASSERT_TRUE(wlAddOrUpdate(l, n[i], "12345678") >= 0);
+    // 2026-12-07: WL_MAX 5 -> 10; liste WL_MAX kayıtla doldurulur
+    const char *n[10] = {"ev", "is", "tel", "yazlik", "kamp", "k6", "k7", "k8", "k9", "k10"};
+    for (int i = 0; i < WL_MAX; i++) TEST_ASSERT_TRUE(wlAddOrUpdate(l, n[i], "12345678") >= 0);
     // config.h ağı gibi listede olmayan bir ağ eklenince "ev" (en eski) silinir
     TEST_ASSERT_TRUE(wlAddOrUpdate(l, "WIFI_CONFIG", "12345678") >= 0);
-    TEST_ASSERT_EQUAL(5, l.count);
+    TEST_ASSERT_EQUAL(WL_MAX, l.count);
     TEST_ASSERT_EQUAL(-1, wlFind(l, "ev"));
+    TEST_ASSERT_TRUE(wlFind(l, "is") >= 0);
     TEST_ASSERT_TRUE(wlFind(l, "WIFI_CONFIG") >= 0);
 }
 

@@ -9,7 +9,7 @@
 //     saat görünümü (lib/dispset clkViewOnTap / hdrClockMode ile aynı kural),
 //     APRS haritası yakınlaştırma/kaydırma matematiği, Basic Auth kodlaması
 //  3) $('id') ile kullanılan her sabit kimlik HTML'de var mı; eski şifre
-//     alanları (#pw, #s_newpass) kaldırıldı mı; localStorage kullanılmıyor mu
+//     alanları (#pw, #s_newpass) kaldırıldı mı; localStorage yalnız harita görünümü mü
 //  Çıktı Unity biçiminde: "N Tests M Failures".
 // =====================================================================
 import { readFileSync } from 'node:fs';
@@ -36,7 +36,7 @@ t('sozdizimi', () => { new Function(script); });
 const a = script.indexOf('/*SAF-BAS*'), b = script.indexOf('/*SAF-SON*/');
 ok(a >= 0 && b > a, 'SAF blok işaretleri yok');
 const F = new Function(script.slice(a, b) +
-  '\nreturn {b64,pwCheck,clkOnTap,hdrMode,amClamp,amZoomAt,amPanBy,AMZ_MIN,AMZ_MAX};')();
+  '\nreturn {b64,pwCheck,clkOnTap,hdrMode,amClamp,amZoomAt,amPanBy,amViewStr,amViewLoad,AMZ_MIN,AMZ_MAX};')();
 
 t('sifre_denetimi', () => {
   eq(F.pwCheck('abcd', 'abcd'), '');
@@ -103,7 +103,10 @@ t('kimlikler_ve_eski_alanlar', () => {
   ok(!ids.has('pw') && !ids.has('s_newpass'), 'eski şifre alanları duruyor');
   ['pwm', 'pwmI', 'p_cur', 'p_new', 'p_new2', 'p_upd', 'wscan', 'tU', 'tL', 'amIn', 'amOut', 'amRst']
     .forEach(i => ok(ids.has(i), i + ' yok'));
-  ok(!/localStorage\s*[.[]/.test(script), 'localStorage kullanılmamalı');
+  // localStorage yalnız APRS harita görünümü ('amView') için; şifre orada tutulmaz
+  const lsKeys = [...script.matchAll(/localStorage\.(?:setItem|getItem|removeItem)\('([^']+)'/g)].map(m => m[1]);
+  ok(lsKeys.length >= 2 && lsKeys.every(k => k === 'amView'), 'localStorage anahtarları: ' + lsKeys.join(','));
+  ok(!/localStorage\s*\[/.test(script) && !/localStorage\.setItem\('amView',[^;]*\bPW\b/.test(script), 'localStorage kötüye kullanım');
   ok(/sessionStorage/.test(script), 'şifre sessionStorage\'da tutulmalı');
 });
 
@@ -112,7 +115,10 @@ t('yetkili_istekler_tek_akistan', () => {
   const fetches = [...script.matchAll(/\bfetch\(/g)].length;
   const auth = [...script.matchAll(/Authorization/g)].length;
   eq(auth, 1, 'Authorization');
-  ok(fetches <= 4, 'beklenmeyen fetch sayısı: ' + fetches);   // get, post, landmask, coast
+  ok(fetches <= 5, 'beklenmeyen fetch sayısı: ' + fetches);   // get, post, landmask, coast, clockview
+  // Saat görünümü şifresiz uç noktadan (Authorization yok, şifre penceresi açılmaz)
+  ok(/fetch\('\/api\/clockview'/.test(script) && !/post\('\/api\/clockview'/.test(script), 'clockview şifresiz değil');
+  ok(!/post\('\/api\/settings',\{clockView/.test(script), 'saat tıklaması hâlâ yetkili uç noktada');
   // Ayar değiştiren uç noktaların hepsi post() ile çağrılıyor
   for (const u of ['/api/settings', '/api/wifi/add', '/api/wifi/delete', '/api/wifi/scan', '/api/portal', '/api/cluster/reconnect', '/api/screen/wake'])
     ok(new RegExp("post\\('" + u.replace(/\//g, '\\/') + "'").test(script), u + ' post() ile çağrılmıyor');
@@ -126,6 +132,26 @@ t('yoklama_az_ve_gizliyken_durur', () => {
   ok(/visibilitychange/.test(script), 'görünür olunca yenileme yok');
   const tick = script.slice(script.indexOf('function tick()'), script.indexOf('function', script.indexOf('function tick()') + 10));
   ok(!/fetch|get\(|post\(/.test(tick), 'tick ağa çıkmamalı');
+});
+
+t('harita_gorunumu_kayit', () => {
+  const R = 50, v = { z: 3.25, ox: 4.5, oy: -2 };
+  const str = F.amViewStr(v, R), back = F.amViewLoad(str, R);
+  near(back.z, 3.25, 1e-9); near(back.ox, 4.5, 1e-9); near(back.oy, -2, 1e-9);
+  eq(F.amViewLoad(str, 100), null, 'başka yarıçap');                     // yarıçap değişti: sıfırla
+  for (const bad of [null, '', '{', 'null', '[]', '"x"', '{"R":50,"z":"2","ox":0,"oy":0}',
+                     '{"R":50,"z":0.5,"ox":0,"oy":0}', '{"R":50,"z":99,"ox":0,"oy":0}',
+                     '{"R":50,"z":2,"ox":null,"oy":0}', '{"R":50,"z":2,"ox":1e400,"oy":0}'])
+    eq(F.amViewLoad(bad, R), null, 'bozuk: ' + bad);
+  // Sınır dışı kaydırma kırpılır (görünüm dairenin dışına kaçmaz)
+  const c = F.amViewLoad('{"R":50,"z":2,"ox":1000,"oy":0}', R);
+  near(c.ox, 25, 1e-9); eq(c.oy, 0);
+  ok(!/pw/i.test(str), 'kayıtta şifre olmamalı');
+});
+
+t('yerel_saat_etiketi_local', () => {
+  ok(!/[ (']TA[ )']/.test(html), 'sayfada "TA" etiketi kaldı');
+  ok(/AOS Local/.test(html) && /Gece kapat \(Local\)/.test(html), 'Local etiketleri yok');
 });
 
 console.log('-----------------------');

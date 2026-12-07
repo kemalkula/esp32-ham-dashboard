@@ -108,7 +108,7 @@ size_t wlPlan(const WlList &l, const char *cfgSsid, const char *cfgPass,
     }
     for (size_t i = 0; i < np; i++) pool[i].rssi = bestRssi(pool[i].ssid, scan, nScan);
 
-    // Sıralama (en çok 6 öğe: basit seçmeli sıralama)
+    // Sıralama (en çok WL_MAX + 1 = 11 öğe: basit seçmeli sıralama)
     for (size_t i = 0; i < np; i++) {
         size_t b = i;
         for (size_t k = i + 1; k < np; k++) {
@@ -175,4 +175,18 @@ size_t wlScanMerge(const WlScanRaw *raw, size_t nRaw, WlScanItem *out, size_t ma
         if (n < maxOut) n++;
     }
     return n;
+}
+
+// ---------------------------------------------------------------------
+//  Eski 5'lik NVS kaydından taşıma
+// ---------------------------------------------------------------------
+bool wlFromV1(const void *blob, size_t n, WlList &out) {
+    wlInit(out);
+    if (!blob || n != sizeof(WlListV1)) return false;
+    // Eski biçim yeni biçimin başıyla aynı yerleşimde (test_v1_gecis offsetof denetler):
+    // doğrudan hedefe kopyalanır, şifreli ara kopya yığında kalmaz.
+    memcpy(&out, blob, sizeof(WlListV1));
+    if (out.count > WL_MAX_V1) out.count = WL_MAX_V1;
+    wlSanitize(out);
+    return true;
 }

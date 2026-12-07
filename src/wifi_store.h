@@ -11,6 +11,7 @@ extern volatile uint32_t g_wifiListVersion;   // liste veya RSSI değişince art
 
 void wifiStoreInit();                         // NVS -> RAM (setup'ta, Wi-Fi'den önce)
 void wifiStoreGet(WlList &out);               // kilitli kopya (şifreler dahil)
+int  wifiStoreCount();                        // kayıtlı ağ sayısı (kopyasız)
 // Ekle/güncelle + NVS'e yaz. Geçersizse false.
 bool wifiStoreAdd(const char *ssid, const char *pass);
 bool wifiStoreRemove(int idx);

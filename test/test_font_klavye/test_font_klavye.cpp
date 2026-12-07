@@ -21,7 +21,9 @@ void tearDown() {}
 #ifdef TM_WITH_LVGL
 #include "lvgl.h"
 extern "C" {   // font .c dosyaları C olarak derlenir (MSVC değişken adlarını da süsler)
+LV_FONT_DECLARE(font_tr_16)
 LV_FONT_DECLARE(font_tr_20)
+LV_FONT_DECLARE(font_tr_28)
 LV_FONT_DECLARE(font_trb_28)
 LV_FONT_DECLARE(font_trb_48)
 LV_FONT_DECLARE(font_trb_140)
@@ -152,7 +154,7 @@ static void test_gunes_satiri_genisligi() {
         for (int g = 0; g < 3; g++) {
             char hm[6];
             snprintf(hm, sizeof(hm), "%d%d:%d%d", d, d, d, d);
-            snprintf(t, sizeof(t), "Doğuş %s TA (%sZ) · Batış %s TA (%sZ) · %s · Güneş %+d°", hm, hm, hm, hm, gl[g], -(d * 11 + 8));
+            snprintf(t, sizeof(t), "Local: Doğuş %s (%sZ) · Batış %s (%sZ) · %s · Güneş %+d°", hm, hm, hm, hm, gl[g], -(d * 11 + 8));
             int w = textWidthU8(&font_tr_20, t);
             if (w > maxW) { maxW = w; strcpy(worst, t); }
         }
@@ -160,6 +162,38 @@ static void test_gunes_satiri_genisligi() {
     snprintf(msg, sizeof(msg), "en genis %d px: %s", maxW, worst);
     TEST_MESSAGE(msg);
     TEST_ASSERT_TRUE_MESSAGE(maxW <= 760, msg);
+}
+
+// 2026-12-07: yerel saat etiketi "TA" -> "Local" (config.h LOCAL_TZ_SHORT / LOCAL_TZ_LABEL).
+// Daha uzun etiket yerleşimde taşmamalı (ui.cpp ölçüleri).
+static void test_local_etiketi_sigar() {
+    char m[96];
+    // Üst çubuk: saat alanı "00:00 UTC" ile "00:00 Local"un genişi kadar ayrılır; çağrı+lokatör
+    // solda, durum sağda en az ~200 px kalmalı (800 - 2*12 dolgu; merkez +40)
+    int hu = textWidthU8(&font_tr_28, "00:00 UTC"), hl = textWidthU8(&font_tr_28, "88:88 Local");
+    int half = ((hu > hl ? hu : hl) + 1) / 2 + 4;
+    int left = 776 / 2 + 40 - half - 12, right = 776 - (776 / 2 + 40 + half + 12);
+    snprintf(m, sizeof(m), "saat %d px, sol %d px, sag %d px", hl, left, right);
+    TEST_MESSAGE(m);
+    TEST_ASSERT_TRUE_MESSAGE(left >= 250 && right >= 180, m);
+    // UYDU sekmesi başlığı "AOS Local" 92 px'lik sütuna (font_tr_16; "AOS (Local)" 92 px, sığmıyordu)
+    int a = textWidthU8(&font_tr_16, "AOS Local");
+    snprintf(m, sizeof(m), "AOS Local %d px", a);
+    TEST_ASSERT_TRUE_MESSAGE(a <= 92 - 4, m);
+    // SAAT bloğu başlığı (font_tr_28, panel 375 px) ve tek büyük saat başlığı (font_tr_20)
+    TEST_ASSERT_TRUE(textWidthU8(&font_tr_28, "Local (UTC+3)") <= 375 - 24);
+    TEST_ASSERT_TRUE(textWidthU8(&font_tr_20, "Local (UTC+3)") <= 744);
+    // AYARLAR: "Gece kapat (Local):" / "Gece sessiz (Local):" x=92'de, saat listesi x=250'de
+    int gk = textWidthU8(&font_tr_16, "Gece kapat (Local):"), gs = textWidthU8(&font_tr_16, "Gece sessiz (Local):");
+    snprintf(m, sizeof(m), "Gece kapat %d px, Gece sessiz %d px (sinir 154)", gk, gs);
+    TEST_MESSAGE(m);
+    TEST_ASSERT_TRUE_MESSAGE(gk <= 250 - 92 - 4 && gs <= 250 - 92 - 4, m);
+    // Glifler fontlarda var (ASCII): L o c a l ( ) + U T C
+    const lv_font_t *fonts[] = {&font_tr_16, &font_tr_20, &font_tr_28};
+    for (const lv_font_t *f : fonts) {
+        lv_font_glyph_dsc_t g;
+        for (const char *c = "Local(UTC+3)"; *c; c++) TEST_ASSERT_TRUE(lv_font_get_glyph_dsc(f, &g, (uint32_t)*c, 0) && g.adv_w > 0);
+    }
 }
 
 // Sekme çubuğu: 7 sekme (SAAT YAYILIM DX BANT UYDU APRS AYARLAR) 800 px'te; her düğme
@@ -194,6 +228,7 @@ int main(int, char **) {
     UNITY_BEGIN();
 #ifdef TM_WITH_LVGL
     RUN_TEST(test_klavye_glifleri_font_tr_20);
+    RUN_TEST(test_local_etiketi_sigar);
     RUN_TEST(test_lvgl_sembol_haritasi_glifleri);
     RUN_TEST(test_kalin_fontlar_cagri_karakterleri);
     RUN_TEST(test_buyuk_saat_genisligi);

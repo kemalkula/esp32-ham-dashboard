@@ -228,6 +228,39 @@ static void test_ekran_koruyucu_karar() {
     TEST_ASSERT_TRUE(ssShouldBeOff(30 * MIN, 30, true, 1380, 420, 720));
 }
 
+// Web /api/clockview: art arda tıklamada NVS'e her seferinde yazılmaz
+static void test_gecikmeli_kayit() {
+    DeferSave d;
+    dsInit(d, CLK_BOTH);
+    TEST_ASSERT_FALSE(dsChange(d, CLK_BOTH, 100));               // aynı değer: hiçbir şey
+    TEST_ASSERT_FALSE(dsDue(d, 100000, 3000));
+    TEST_ASSERT_TRUE(dsChange(d, CLK_UTC, 1000));
+    TEST_ASSERT_FALSE(dsDue(d, 3999, 3000));                     // 3 sn dolmadı
+    TEST_ASSERT_TRUE(dsChange(d, CLK_LOCAL, 2000));               // yeni tıklama süreyi uzatır
+    TEST_ASSERT_FALSE(dsDue(d, 4999, 3000));
+    TEST_ASSERT_TRUE(dsDue(d, 5000, 3000));                       // bir kez yaz
+    TEST_ASSERT_EQUAL_UINT8(CLK_LOCAL, d.saved);
+    TEST_ASSERT_FALSE(dsDue(d, 9000, 3000));                      // ikinci kez yok
+    // Kayıtlıya geri dönüş: yazma yok
+    TEST_ASSERT_TRUE(dsChange(d, CLK_BOTH, 10000));
+    TEST_ASSERT_TRUE(dsChange(d, CLK_LOCAL, 10500));
+    TEST_ASSERT_FALSE(dsDue(d, 20000, 3000));
+    // 100 hızlı tıklama: en çok bir yazma
+    int writes = 0;
+    for (uint32_t t = 0; t < 100; t++) { dsChange(d, (uint8_t)(t % 3), 30000 + t * 100); writes += dsDue(d, 30000 + t * 100, 3000); }
+    for (uint32_t t = 0; t < 100; t++) writes += dsDue(d, 40000 + t * 1000, 3000);
+    TEST_ASSERT_EQUAL(1, writes);
+    // millis taşması
+    dsInit(d, CLK_BOTH);
+    dsChange(d, CLK_UTC, 0xFFFFF000u);
+    TEST_ASSERT_FALSE(dsDue(d, 0x00000100u, 8000));
+    TEST_ASSERT_TRUE(dsDue(d, 0x00001000u, 8000));
+    // Başka yol yazdı: bekleyen iptal
+    dsChange(d, CLK_LOCAL, 1);
+    dsSaved(d, CLK_LOCAL);
+    TEST_ASSERT_FALSE(dsDue(d, 100000, 3000));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_harita_yapisi);
@@ -245,6 +278,7 @@ static int runAll() {
     RUN_TEST(test_ekran_koruyucu_sinirlar);
     RUN_TEST(test_ekran_koruyucu_aralik);
     RUN_TEST(test_ekran_koruyucu_karar);
+    RUN_TEST(test_gecikmeli_kayit);
     return UNITY_END();
 }
 
