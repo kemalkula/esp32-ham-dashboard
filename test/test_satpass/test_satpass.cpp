@@ -25,8 +25,8 @@ static const char *ISS_L2 = "2 25544  51.6301 170.2480 0007327  98.9691 261.2127
 static const char *T4A_L1 = "1 39522U 14007A   26339.90325959  .00000160  00000+0  00000+0 0  9993";
 static const char *T4A_L2 = "2 39522   0.0591 291.5350 0004687 342.9641 167.4098  1.00268998 46690";
 
-// KN41GX merkezi
-static const double MY_LAT = 41.979167, MY_LON = 28.541667;
+// KN40GX merkezi (40°58.75'K, 28°32.5'D)
+static const double MY_LAT = 40.979167, MY_LON = 28.541667;
 
 static void test_katalog() {
     TEST_ASSERT_TRUE(SAT_COUNT > 10 && SAT_COUNT <= SAT_MAX);
@@ -147,15 +147,17 @@ static void test_pusula_geo_hatirlatma() {
     TEST_ASSERT_EQUAL_STRING("B", spCompass8(270));
     TEST_ASSERT_EQUAL_STRING("KB", spCompass8(315));
     TEST_ASSERT_EQUAL_STRING("B", spCompass8(-90));
-    // Türksat 42°D, KN41GX: el 39.6°, az 160.3° (elle hesap, küresel Dünya)
+    // Türksat 42°D, KN40GX: el 40.65°, az 159.95° (bağımsız hesap: ECEF vektörü -> yerel
+    // doğu/kuzey/yukarı, küresel Dünya R 6378.137, GEO 42164 km; aynı yöntem KN41GX için
+    // eski beklenen 39.61° / 160.31°'yi verir)
     double az, el;
     spGeoLook(42.0, MY_LAT, MY_LON, &az, &el);
-    TEST_ASSERT_DOUBLE_WITHIN(0.15, 39.62, el);
-    TEST_ASSERT_DOUBLE_WITHIN(0.15, 160.31, az);
-    // Tam güneyde (aynı boylam): az 180, el = 90 - enlem - paralaks
+    TEST_ASSERT_DOUBLE_WITHIN(0.15, 40.65, el);
+    TEST_ASSERT_DOUBLE_WITHIN(0.15, 159.95, az);
+    // Tam güneyde (aynı boylam): az 180, el = 90 - enlem - paralaks (KN40GX: 42.63°)
     spGeoLook(MY_LON, MY_LAT, MY_LON, &az, &el);
     TEST_ASSERT_DOUBLE_WITHIN(0.01, 180.0, az);
-    TEST_ASSERT_TRUE(el > 40.0 && el < 42.0);
+    TEST_ASSERT_TRUE(el > 42.0 && el < 43.5);
     // Ufkun altı (çok batıda)
     spGeoLook(-80.0, MY_LAT, MY_LON, &az, &el);
     TEST_ASSERT_TRUE(el < 0);
@@ -205,7 +207,7 @@ static void test_sgp4_iss_gecisleri() {
     snprintf(msg, sizeof(msg), "ISS 24 saatte %d geçiş (>0°), ilk aos %lld tepe %.1f", n,
              (long long)(n ? p[0].aos : 0), n ? p[0].maxEl : 0.0f);
     TEST_MESSAGE(msg);
-    // ISS (51.6° eğim) 42°K'den günde ~4-7 görünür geçiş
+    // ISS (51.6° eğim) 41°K'den günde ~4-7 görünür geçiş
     TEST_ASSERT_TRUE(n >= 3 && n <= 8);
     for (int i = 0; i < n; i++) {
         double az, el;

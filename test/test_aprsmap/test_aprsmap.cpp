@@ -15,7 +15,12 @@
 void setUp() {}
 void tearDown() {}
 
-static const double KN41GX_LAT = 41.979, KN41GX_LON = 28.542;   // hamcalc locToLatLon("KN41GX")
+// İstasyon: KN40GX karesinin merkezi (hamcalc locToLatLon("KN40GX") = 40.9792, 28.5417;
+// elle: N -> 40°, 0 -> +0°, X -> +23 x 2.5' + 1.25' = 58.75' ; K -> 20°, 4 -> +8°, G -> +6 x 5' + 2.5' = 32.5').
+// Kıyı verisi bu merkez için üretildi (gen_coast.py --center=40.98,28.54, 520 km).
+static const double ST_LAT = 40.979, ST_LON = 28.542;
+// Eski (yanlış) lokatör KN41GX: Karadeniz'de, ~111 km kuzeyde
+static const double OLD_LAT = 41.979, OLD_LON = 28.542;
 
 // Verilen noktaya en yakın kıyı noktasının uzaklığı (km)
 static double nearestCoastKm(double lat, double lon) {
@@ -57,8 +62,14 @@ static void test_kiyi_verisi_butunlugu() {
         total += n;
     }
     TEST_ASSERT_EQUAL_UINT32(amCoast.nPoints, total);
-    // Veri kutusu KN41GX'i ve 500 km'yi kapsıyor (README: üretim merkezi 41.98, 28.54; 520 km)
-    TEST_ASSERT_EQUAL(AM_COVER_FULL, amCoverage(amCoast, KN41GX_LAT, KN41GX_LON, 500));
+    // Veri kutusu KN40GX'i ve 500 km'yi kapsıyor (README: üretim merkezi 40.98, 28.54; 520 km)
+    TEST_ASSERT_EQUAL(AM_COVER_FULL, amCoverage(amCoast, ST_LAT, ST_LON, 500));
+    // Kutu yeni merkeze göre: enlem ~36.30..45.66 (40.98 ± 520/111.195)
+    TEST_ASSERT_DOUBLE_WITHIN(0.01, 40.98 - 520 / 111.195, amCoast.latMinE5 * 1e-5);
+    TEST_ASSERT_DOUBLE_WITHIN(0.01, 40.98 + 520 / 111.195, amCoast.latMaxE5 * 1e-5);
+    // Eski KN41GX merkezi 500 km'de artık kutunun kuzeyine taşar (kısmi); 100 km'de tam
+    TEST_ASSERT_EQUAL(AM_COVER_PARTIAL, amCoverage(amCoast, OLD_LAT, OLD_LON, 500));
+    TEST_ASSERT_EQUAL(AM_COVER_FULL, amCoverage(amCoast, OLD_LAT, OLD_LON, 100));
     // Geçersiz çizgi indeksi
     AmCoastIter it;
     TEST_ASSERT_FALSE(amCoastLineBegin(amCoast, -1, it));
@@ -73,45 +84,52 @@ static void test_kiyi_bilinen_noktalar() {
     TEST_ASSERT_TRUE(nearestCoastKm(41.880, 27.990) < 3.0);
     // Karadeniz ortası: en yakın kıyı uzak
     TEST_ASSERT_TRUE(nearestCoastKm(43.000, 32.000) > 80.0);
+    // KN40GX merkezi Büyükçekmece koyunun ağzında: Natural Earth kıyısı aynı
+    // boylamda ~1,2 km kuzeyde (40.9896, 28.5414; geojson'dan elle bakıldı)
+    TEST_ASSERT_TRUE(nearestCoastKm(ST_LAT, ST_LON) < 2.0);
+    // Marmara'nın güney/batı kıyısı: Gelibolu ve Bandırma
+    TEST_ASSERT_TRUE(nearestCoastKm(40.405, 26.670) < 3.0);
+    TEST_ASSERT_TRUE(nearestCoastKm(40.355, 27.975) < 3.0);
 }
 
 static void test_izdusum_mesafe_ve_yon() {
     AmProj p;
-    amProjInit(p, KN41GX_LAT, KN41GX_LON);
+    amProjInit(p, ST_LAT, ST_LON);
     float x, y;
-    amProjectKm(p, KN41GX_LAT, KN41GX_LON, x, y);
+    amProjectKm(p, ST_LAT, ST_LON, x, y);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, x);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, y);
     // Kuzey: x ~ 0, y > 0; doğu: x > 0
-    amProjectKm(p, KN41GX_LAT + 0.5, KN41GX_LON, x, y);
+    amProjectKm(p, ST_LAT + 0.5, ST_LON, x, y);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, x);
     TEST_ASSERT_TRUE(y > 55 && y < 56);
-    amProjectKm(p, KN41GX_LAT, KN41GX_LON + 1.0, x, y);
-    TEST_ASSERT_TRUE(x > 82 && x < 83.5);
+    amProjectKm(p, ST_LAT, ST_LON + 1.0, x, y);
+    // 1° doğu, 40.979°K: 2R asin(cos φ sin 0.5°) = 83.94 km (elle hesap)
+    TEST_ASSERT_TRUE(x > 83.5 && x < 84.4);
     // Rastgele noktalar: mesafe ve kerteriz hamcalc ile aynı (eşit uzaklıklı izdüşüm)
     srand(12345);
     for (int i = 0; i < 400; i++) {
-        double la = KN41GX_LAT + ((rand() % 20001) - 10000) * 0.0006;    // ±6°
-        double lo = KN41GX_LON + ((rand() % 20001) - 10000) * 0.0008;    // ±8°
+        double la = ST_LAT + ((rand() % 20001) - 10000) * 0.0006;    // ±6°
+        double lo = ST_LON + ((rand() % 20001) - 10000) * 0.0008;    // ±8°
         amProjectKm(p, la, lo, x, y);
-        double d = gcDistanceKm(KN41GX_LAT, KN41GX_LON, la, lo);
+        double d = gcDistanceKm(ST_LAT, ST_LON, la, lo);
         double r = sqrt((double)x * x + (double)y * y);
         TEST_ASSERT_TRUE_MESSAGE(fabs(r - d) < 0.05 + d * 1e-4, "mesafe korunmalı");
         if (d > 1.0) {
             double b = atan2((double)x, (double)y) * 180.0 / 3.14159265358979323846;
             if (b < 0) b += 360.0;
-            double bb = gcBearingDeg(KN41GX_LAT, KN41GX_LON, la, lo);
+            double bb = gcBearingDeg(ST_LAT, ST_LON, la, lo);
             double diff = fabs(b - bb);
             if (diff > 180) diff = 360 - diff;
             TEST_ASSERT_TRUE_MESSAGE(diff < 0.1, "kerteriz korunmalı");
         }
     }
     // Kısa mesafe (5 km haritada 1 px ~ 33 m): 1 km'de hata < 10 m
-    amProjectKm(p, KN41GX_LAT + 0.006, KN41GX_LON + 0.006, x, y);
-    double d = gcDistanceKm(KN41GX_LAT, KN41GX_LON, KN41GX_LAT + 0.006, KN41GX_LON + 0.006);
+    amProjectKm(p, ST_LAT + 0.006, ST_LON + 0.006, x, y);
+    double d = gcDistanceKm(ST_LAT, ST_LON, ST_LAT + 0.006, ST_LON + 0.006);
     TEST_ASSERT_TRUE(fabs(sqrt((double)x * x + (double)y * y) - d) < 0.01);
     // Antipod ve tarih çizgisi: sonlu değer
-    amProjectKm(p, -KN41GX_LAT, KN41GX_LON - 180.0, x, y);
+    amProjectKm(p, -ST_LAT, ST_LON - 180.0, x, y);
     TEST_ASSERT_TRUE(isfinite(x) && isfinite(y));
     AmProj q;
     amProjInit(q, 10.0, 179.5);
@@ -174,7 +192,7 @@ static void test_gorunum_ve_halkalar() {
 }
 
 static void test_kapsama_ve_ayiklama() {
-    TEST_ASSERT_EQUAL(AM_COVER_FULL, amCoverage(amCoast, KN41GX_LAT, KN41GX_LON, 50));
+    TEST_ASSERT_EQUAL(AM_COVER_FULL, amCoverage(amCoast, ST_LAT, ST_LON, 50));
     TEST_ASSERT_EQUAL(AM_COVER_FULL, amCoverage(amCoast, 41.5, 29.0, 300));          // KN41 merkezi
     TEST_ASSERT_EQUAL(AM_COVER_NONE, amCoverage(amCoast, 50.0, 8.0, 50));            // Almanya: veri yok
     TEST_ASSERT_EQUAL(AM_COVER_NONE, amCoverage(amCoast, 39.75, 37.02, 50));         // Sivas: kutu dışında
@@ -182,7 +200,7 @@ static void test_kapsama_ve_ayiklama() {
     TEST_ASSERT_EQUAL(AM_COVER_NONE, amCoverage(amCoast, 89.0, 0.0, 500));           // kutup: çökme yok
     // Ayıklama kutusu: 50 km'lik dairede yalnız yakındaki çizgiler
     int32_t cull[4];
-    amCullBox(amCoast, KN41GX_LAT, KN41GX_LON, 50, cull);
+    amCullBox(amCoast, ST_LAT, ST_LON, 50, cull);
     int hit = 0;
     for (int l = 0; l < amCoast.nLines; l++) hit += amBoxHit(&amCoast.lineBox[l * 4], cull);
     TEST_ASSERT_TRUE(hit >= 1 && hit < amCoast.nLines);
@@ -298,12 +316,12 @@ static void drawCoast(Guarded &g, double lat, double lon, float rad, int slice, 
 static void test_kiyi_dilimli_cizim() {
     Guarded a(440, 316), b(440, 316);
     uint32_t pa, pb;
-    drawCoast(a, KN41GX_LAT, KN41GX_LON, 50, 1000000, pa);
-    drawCoast(b, KN41GX_LAT, KN41GX_LON, 50, 37, pb);          // küçük dilimler
+    drawCoast(a, ST_LAT, ST_LON, 50, 1000000, pa);
+    drawCoast(b, ST_LAT, ST_LON, 50, 37, pb);          // küçük dilimler
     TEST_ASSERT_EQUAL_UINT32(pa, pb);
     TEST_ASSERT_EQUAL_UINT32(hashBuf(a.s.px, 440 * 316), hashBuf(b.s.px, 440 * 316));
     int lit = a.count(0x07E0);
-    TEST_ASSERT_TRUE_MESSAGE(lit > 100, "50 km'de Trakya kıyısı görünmeli");
+    TEST_ASSERT_TRUE_MESSAGE(lit > 100, "50 km'de Marmara kıyısı görünmeli");
     // Çizilen her piksel dış halkanın içinde
     for (int y = 0; y < 316; y++)
         for (int x = 0; x < 440; x++)
@@ -311,7 +329,7 @@ static void test_kiyi_dilimli_cizim() {
     // 500 km: daha çok nokta işlenir
     Guarded c(440, 316);
     uint32_t pc;
-    drawCoast(c, KN41GX_LAT, KN41GX_LON, 500, 500, pc);
+    drawCoast(c, ST_LAT, ST_LON, 500, 500, pc);
     TEST_ASSERT_TRUE(pc > pa);
     // Veri dışı bölge: hiçbir şey çizilmez, çökme yok
     Guarded d(440, 316);

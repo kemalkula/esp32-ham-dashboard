@@ -31,14 +31,20 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 .c-Good{background:var(--good)}.c-Fair{background:var(--fair)}.c-Poor{background:var(--poor)}
 .cond{border-radius:6px;padding:4px 8px;text-align:center}
 .wx{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));align-items:start}.wxh{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}.wxi{font-size:40px;margin-right:8px;vertical-align:-4px}.wxe{font-size:22px;line-height:28px}
-#msg{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:#263039;padding:8px 14px;border-radius:8px;display:none}
+#msg{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:#263039;padding:8px 14px;border-radius:8px;display:none;z-index:30}
+.mod{position:fixed;inset:0;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;z-index:20}.mod[hidden]{display:none}
+.mbox{background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:16px;width:min(360px,92vw)}.mbox h3{margin:0 0 6px}.mbox input{width:100%;margin-top:8px}
+.err{color:#ff6b6b;min-height:1.3em;margin-top:4px}
+.tile.clk{cursor:pointer;user-select:none}.tile.clk:hover{outline:1px solid var(--ln)}
+.solo{grid-column:1/-1}.solo .big{font-size:clamp(56px,15vw,170px);line-height:1.05;font-weight:700}
+.amc{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;margin-bottom:6px}.amc button.b{min-width:42px;font-size:18px;padding:4px 10px}
 </style></head><body>
 <header><b id="hcall">-</b><span id="hutc">--:-- UTC</span><span id="hst"></span></header>
 <nav id="tabs"><button data-t="saat" class="on">Saat</button><button data-t="yay">Yayılım</button><button data-t="dx">DX Cluster</button><button data-t="bp">Bant Planı</button><button data-t="sat">Uydu</button><button data-t="aprs">APRS</button><button data-t="set">Ayarlar</button></nav>
 <main>
 <section id="saat" class="on">
- <div class="grid"><div class="card tile"><div class="dim">UTC</div><div class="big ac" id="cu">--:--:--</div><div class="dim" id="cud"></div></div>
- <div class="card tile"><div class="dim" id="tzl">TA</div><div class="big" id="cl">--:--:--</div><div class="dim" id="cld"></div></div></div>
+ <div class="grid"><div class="card tile clk" id="tU" title="Tıklayın: yalnız bu saat büyük gösterilir; büyük saate tıklayınca iki saate döner (cihaz ekranıyla aynı ayar)"><div class="dim">UTC</div><div class="big ac" id="cu">--:--:--</div><div class="dim" id="cud"></div></div>
+ <div class="card tile clk" id="tL" title="Tıklayın: yalnız bu saat büyük gösterilir; büyük saate tıklayınca iki saate döner (cihaz ekranıyla aynı ayar)"><div class="dim" id="tzl">TA</div><div class="big" id="cl">--:--:--</div><div class="dim" id="cld"></div></div></div>
  <div class="card"><div id="sun" class="dim">Güneş bilgisi bekleniyor…</div></div>
  <div class="card"><div class="dim" style="margin-bottom:6px">Hava durumu</div><div id="wx" class="dim">Bekleniyor…</div></div>
  <div class="card"><div class="dim" style="margin-bottom:6px">Son bildirimler (uydu hatırlatması, APRS yaklaşma alarmı)</div><div id="nfl" class="dim">Bildirim yok</div></div>
@@ -53,7 +59,7 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 </section>
 <section id="aprs">
  <div class="card dim" id="aprsst">Bekleniyor…</div>
- <div class="card"><canvas id="amap" width="560" height="560" style="width:100%;max-width:560px;display:block;margin:auto"></canvas><div class="dim" id="aminfo" style="margin-top:6px">APRS haritası yükleniyor…</div></div>
+ <div class="card"><div class="amc"><button class="b" id="amOut" type="button" title="Uzaklaştır">−</button><span class="dim" id="amZl">×1</span><button class="b" id="amIn" type="button" title="Yakınlaştır">+</button><button class="b" id="amRst" type="button">Sıfırla</button><span class="dim">fare tekerleği · sürükleyerek kaydırma · iki parmak</span></div><canvas id="amap" width="560" height="560" style="width:100%;max-width:560px;display:block;margin:auto;touch-action:pan-y"></canvas><div class="dim" id="aminfo" style="margin-top:6px">APRS haritası yükleniyor…</div></div>
  <div class="card scroll"><table><thead><tr><th>İstasyon</th><th>Tür</th><th>Mesafe</th><th>Yön</th><th>Hız</th><th>Son</th><th>Yorum</th></tr></thead><tbody id="aprsb"></tbody></table></div>
 </section>
 <section id="yay">
@@ -77,8 +83,6 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
  <div class="card scroll"><table><thead><tr><th>MHz</th><th>BW</th><th>Tür</th><th>TR</th><th>Kullanım</th></tr></thead><tbody id="bpb"></tbody></table></div>
 </section>
 <section id="set">
- <div class="card"><div class="row"><div><label>Ayar şifresi (kullanıcı admin)</label><input id="pw" type="password" autocomplete="current-password"></div>
- <div class="dim">Okuma serbest; kaydetmek için şifre gerekir (varsayılan config.h WEB_PASS).</div></div></div>
  <div class="card"><h3>İstasyon ve operatör</h3>
   <div class="row"><div><label>Çağrı işareti</label><input id="s_call" size="10"></div><div><label>Lokatör</label><input id="s_loc" size="7"></div></div>
   <div class="row"><div><label>Ad Soyad (açılış ekranı, en çok 40 bayt)</label><input id="s_opname" size="26" maxlength="40"></div><div><label>E-posta (açılış ekranı, en çok 64 bayt)</label><input id="s_opmail" size="30" maxlength="64" autocomplete="email"></div></div>
@@ -111,33 +115,69 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <h3>CAT (Kenwood TS-480)</h3>
   <div class="row"><label><input type="checkbox" id="s_catOn"> Açık (kapalıyken UART açılmaz)</label><div><label>Hız (baud, 8N1)</label><select id="s_catBaud"><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div><label><input type="checkbox" id="s_catWarn"> Bant dışı QSY uyarısı</label></div>
   <div class="dim" id="catst">Yalnız okuma + frekans/mod ayarı (FA/MD); yayına geçirme, güç, anten, menü komutu gönderilmez. QSY yalnız ekranda, DX spotuna dokunup onaylayarak yapılır.</div>
-  <div class="row"><div><label>Yeni ayar şifresi (boş = değişmez)</label><input id="s_newpass" type="password" autocomplete="new-password"></div></div>
   <p class="row"><button class="b" id="saveS">Kaydet</button><button class="b grn" id="recon">Cluster yeniden bağlan</button></p></div>
  <div class="card"><h3>Kayıtlı Wi-Fi ağları</h3><div id="wcon" class="dim"></div>
   <table><thead><tr><th>SSID</th><th>Son RSSI</th><th></th></tr></thead><tbody id="wl"></tbody></table>
+  <div class="row" style="margin-top:8px"><button class="b" id="wscan" type="button">Ağları tara</button><span class="dim" id="wscs">Taramada bulunan bir ağı seçin: SSID kutuya dolar, yalnız şifreyi girin.</span></div>
+  <div id="wsw" class="scroll" hidden><table><thead><tr><th>SSID</th><th>Sinyal</th><th>Güvenlik</th><th></th></tr></thead><tbody id="wsc"></tbody></table></div>
   <div class="row"><div><label>Yeni ağ SSID</label><input id="w_ssid" size="16"></div><div><label>Şifre</label><input id="w_pass" type="password" size="16" autocomplete="new-password"></div><button class="b" id="wadd">Ağ ekle</button></div>
   <p class="row"><button class="b red" id="portal">Kurulum portalını aç</button></p></div>
+ <div class="card"><h3>Şifre</h3><div class="dim">Kullanıcı adı: admin. Okuma serbest; ayar değiştiren işlemler şifre ister. Şifre bir kez doğru girilince bu sekme kapanana kadar yeniden sorulmaz (yalnız bu sekmenin oturum belleğinde tutulur).</div>
+  <div class="row"><div><label>Mevcut şifre</label><input id="p_cur" type="password" size="14" autocomplete="current-password"></div><div><label>Yeni şifre (4-32, ASCII)</label><input id="p_new" type="password" size="14" maxlength="32" autocomplete="new-password"></div><div><label>Yeni şifre (tekrar)</label><input id="p_new2" type="password" size="14" maxlength="32" autocomplete="new-password"></div><button class="b" id="p_upd" type="button">Güncelle</button></div>
+  <p class="row"><button class="b red" id="p_forget" type="button">Bu sekmedeki şifreyi unut</button></p></div>
  <div class="card dim" id="sys"></div>
 </section>
 </main><div id="msg"></div>
+<div id="pwm" class="mod" hidden><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="pwmT"><h3 id="pwmT">Ayar şifresi</h3><div class="dim">Bu işlem için şifre gerekli (kullanıcı admin).</div><input id="pwmI" type="password" autocomplete="current-password"><div id="pwmE" class="err"></div><p class="row"><button class="b" id="pwmOk" type="button">Tamam</button><button class="b red" id="pwmNo" type="button">İptal</button></p></div></div>
 <script>
 const $=id=>document.getElementById(id);let clockOff=0,tzOff=180,st=null;
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(m._t);m._t=setTimeout(()=>m.style.display='none',3500)}
 async function get(u){const r=await fetch(u,{cache:'no-store'});return r.json()}
-async function post(u,data){const pw=$('pw').value||sessionStorage.getItem('pw')||'';
- const r=await fetch(u,{method:'POST',headers:{'Authorization':'Basic '+btoa('admin:'+pw),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)});
- const j=await r.json().catch(()=>({error:'yanıt okunamadı'}));if(r.status==401){msg('Şifre gerekli ya da yanlış');throw 0}
- if(!r.ok){msg('Hata: '+(j.error||r.status));throw 0}if($('pw').value)sessionStorage.setItem('pw',$('pw').value);return j}
+/*SAF-BAS* saf fonksiyonlar (DOM yok): test/test_web_js/web_js_test.mjs bu bloğu ayıklayıp test eder */
+const b64=s=>btoa(Array.from(new TextEncoder().encode(s),c=>String.fromCharCode(c)).join(''));
+function pwCheck(n,n2){if(n!==n2)return'Yeni şifreler aynı değil';if(n.length<4||n.length>32)return'Yeni şifre 4-32 karakter olmalı';if(!/^[\x20-\x7e]+$/.test(n))return'Şifre yalnız ASCII olmalı (Türkçe harf olmaz)';return''}
+function clkOnTap(cur,t){return cur==1||cur==2?0:(t==1||t==2?t:0)}
+function hdrMode(onTab,v){if(!onTab)return 1;return v==1?2:v==2?1:0}
+const AMZ_MIN=1,AMZ_MAX=16;
+function amClamp(v,R){const z=Math.min(AMZ_MAX,Math.max(AMZ_MIN,+v.z||1)),lim=R*(1-1/z),d=Math.hypot(v.ox,v.oy),k=d>lim?(lim>0?lim/d:0):1;return{z,ox:v.ox*k,oy:v.oy*k}}
+function amZoomAt(v,f,px,py,cx,cy,s0,R){const s=s0*v.z,x=v.ox+(px-cx)/s,y=v.oy-(py-cy)/s,z=Math.min(AMZ_MAX,Math.max(AMZ_MIN,v.z*f)),s2=s0*z;return amClamp({z,ox:x-(px-cx)/s2,oy:y+(py-cy)/s2},R)}
+function amPanBy(v,dx,dy,s0,R){const s=s0*v.z;return amClamp({z:v.z,ox:v.ox-dx/s,oy:v.oy+dy/s},R)}
+/*SAF-SON*/
+// Şifre: sorulduğu yerde modal pencere; doğruysa bu sekmenin oturum belleğinde
+// (sessionStorage) kalır, localStorage'a YAZILMAZ. 401 gelirse silinip yeniden sorulur.
+let PW=sessionStorage.getItem('pw'),pwWait=null;
+function pwSet(v){PW=v;if(v==null)sessionStorage.removeItem('pw');else sessionStorage.setItem('pw',v)}
+function askPw(err){if(pwWait)return pwWait;
+ pwWait=new Promise(res=>{const m=$('pwm'),i=$('pwmI'),e=$('pwmE');e.textContent=err||'';i.value='';m.hidden=false;setTimeout(()=>i.focus(),0);
+  const done=v=>{m.hidden=true;i.value='';i.onkeydown=$('pwmOk').onclick=$('pwmNo').onclick=null;pwWait=null;res(v)};
+  $('pwmOk').onclick=()=>{if(i.value)done(i.value);else e.textContent='Şifre boş olamaz'};$('pwmNo').onclick=()=>done(null);
+  i.onkeydown=k=>{if(k.key=='Enter')$('pwmOk').onclick();else if(k.key=='Escape')done(null)}});
+ return pwWait}
+// Yetkili POST. opt.pw verilirse (Şifre bölümü: mevcut şifre) modal açılmaz, 401'de {auth:1} fırlatır.
+async function post(u,data,opt){opt=opt||{};let err='';
+ for(;;){let pw=opt.pw!=null?opt.pw:PW;
+  if(pw==null){pw=await askPw(err);if(pw==null){msg('İptal edildi: şifre girilmedi');throw 0}}
+  const r=await fetch(u,{method:'POST',headers:{'Authorization':'Basic '+b64('admin:'+pw),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)});
+  const j=await r.json().catch(()=>({error:'yanıt okunamadı'}));
+  if(r.status==401){if(opt.pw!=null)throw{auth:1};pwSet(null);err='Şifre yanlış, yeniden deneyin';continue}
+  if(opt.pw==null&&PW!==pw)pwSet(pw);
+  if(!r.ok){msg('Hata: '+(j.error||r.status));throw 0}return j}}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button,section').forEach(e=>e.classList.remove('on'));b.classList.add('on');$(b.dataset.t).classList.add('on');refreshTab()});
 const days=['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
 function fmt(d){return d.toISOString().substr(11,8)}
 function tick(){if(!st)return;const now=new Date(Date.now()+clockOff);const loc=new Date(now.getTime()+tzOff*60000);
  if(!st.synced){$('cu').textContent=$('cl').textContent='--:--:--';$('hutc').textContent='--:-- UTC';return}
- $('cu').textContent=fmt(now);$('cl').textContent=fmt(loc);$('hutc').textContent=fmt(now).substr(0,5)+' UTC';
+ const u=fmt(now),l=fmt(loc),hm=hdrMode(cur()=='saat',clkView);$('cu').textContent=u;$('cl').textContent=l;
+ $('hutc').textContent=hm==0?'':hm==2?l.substr(0,5)+' '+(st.tzLabel||'TA'):u.substr(0,5)+' UTC';
  const dd=d=>days[d.getUTCDay()]+' '+String(d.getUTCDate()).padStart(2,'0')+'.'+String(d.getUTCMonth()+1).padStart(2,'0')+'.'+d.getUTCFullYear();
  $('cud').textContent=dd(now);$('cld').textContent=dd(loc)}
-async function loadState(){try{st=await get('/api/state');clockOff=st.epoch*1000-Date.now();tzOff=st.tzOffsetMin;$('tzl').textContent=st.tzLabel;
+// SAAT görünümü (cihazdaki Settings.clockView, NVS): 0 iki saat, 1 yalnız UTC, 2 yalnız yerel
+let clkView=0;
+function clkApply(){$('tU').classList.toggle('solo',clkView==1);$('tL').classList.toggle('solo',clkView==2);$('tU').hidden=clkView==2;$('tL').hidden=clkView==1}
+async function clkTap(t){const nv=clkOnTap(clkView,t);try{await post('/api/settings',{clockView:nv});clkView=nv;clkApply();tick()}catch(e){}}
+$('tU').onclick=()=>clkTap(1);$('tL').onclick=()=>clkTap(2);
+async function loadState(){try{st=await get('/api/state');clockOff=st.epoch*1000-Date.now();tzOff=st.tzOffsetMin;$('tzl').textContent=st.tzLabel;if(st.clockView!=null&&st.clockView!=clkView){clkView=st.clockView;clkApply()}
  $('hcall').textContent=st.call+'  '+st.loc;$('hst').textContent='Wi-Fi: '+st.wifi.stateText+(st.wifi.ssid?' ('+st.wifi.ssid+', '+st.wifi.rssi+' dBm)':'')+' · DXC: '+st.cluster.stateText+(st.screenOn===false?' · Ekran kapalı':'');if($('scr'))$('scr').textContent=st.screenOn?'açık':'kapalı (ekran koruyucu)';
  const b=st.battery||{};const bt=b.enabled?(b.pct==null?'Pil: --':'Pil: %'+b.pct)+' ('+(b.mv/1000).toFixed(2)+' V, '+b.statusText+')':'';if(bt)$('hst').textContent+=' · '+bt;if($('batv'))$('batv').textContent=bt||'Ölçüm kapalı';
  $('sys').innerHTML='IP: '+esc(st.wifi.ip)+' · Çalışma: '+Math.floor(st.uptime/3600)+' sa '+Math.floor(st.uptime%3600/60)+' dk<br>Boş dahili RAM: '+Math.round(st.heapInt/1024)+' KB (en düşük '+Math.round(st.heapIntMin/1024)+' KB) · PSRAM: '+Math.round(st.psram/1024)+' KB'}catch(e){$('hst').textContent='Bağlantı yok'}}
@@ -212,10 +252,25 @@ $('saveS').onclick=async()=>{const d={call:$('s_call').value,loc:$('s_loc').valu
  if(!/^[A-Z0-9\/\-, ]{0,63}$/.test(d.aprsWl)){msg('İzleme listesi: en çok 63 karakter, A-Z 0-9 - / , boşluk');return}
  if(u8len(d.opname)>40){msg('Ad soyad en çok 40 bayt (Türkçe harf 2 bayt)');return}if(d.opmail&&(!/^[^@\s]+@[^@\s]+$/.test(d.opmail)||u8len(d.opmail)>64)){msg('E-posta geçersiz');return}
  if(!/^[A-Za-z0-9\/-]{3,15}$/.test(d.call.trim())){msg('Çağrı işareti: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)');return}
- if($('s_newpass').value)d.newpass=$('s_newpass').value;try{await post('/api/settings',d);if(d.newpass){$('pw').value=d.newpass;sessionStorage.setItem('pw',d.newpass);$('s_newpass').value=''}msg('Kaydedildi');loadState()}catch(e){}};
+ try{await post('/api/settings',d);msg('Kaydedildi');loadState()}catch(e){}};
+// Şifre bölümü: mevcut şifreyle doğrulanır (modal açılmaz); başarılıysa yeni şifre oturumda saklanır
+$('p_upd').onclick=async()=>{const c=$('p_cur').value,n=$('p_new').value,n2=$('p_new2').value;
+ if(!c){msg('Mevcut şifreyi girin');return}const e=pwCheck(n,n2);if(e){msg(e);return}
+ try{await post('/api/settings',{newpass:n},{pw:c});pwSet(n);['p_cur','p_new','p_new2'].forEach(i=>$(i).value='');msg('Şifre güncellendi')}catch(x){if(x&&x.auth)msg('Mevcut şifre yanlış')}};
+$('p_forget').onclick=()=>{pwSet(null);msg('Bu sekmedeki şifre unutuldu; sonraki işlemde yeniden sorulur')};
+// Wi-Fi tarama: cihaz Wi-Fi görevinde asenkron tarar, sayfa ~1 sn'de bir yoklar
+const rssiBar=r=>r>=-55?'▂▄▆█':r>=-67?'▂▄▆':r>=-78?'▂▄':'▂';
+function wsShow(j){const ns=j.nets||[];$('wsw').hidden=false;
+ $('wscs').textContent=j.state=='done'?ns.length+' ağ bulundu'+(j.ageSec?' ('+j.ageSec+' sn önce)':'')+'. Seç: SSID kutuya dolar.':j.state=='failed'?'Tarama başarısız, yeniden deneyin':j.state=='running'?'Tarama hâlâ sürüyor, biraz sonra yeniden deneyin':'Tarama yapılmadı';
+ $('wsc').innerHTML=ns.map((n,i)=>'<tr><td>'+esc(n.ssid)+(n.saved?' <span class="dim">(kayıtlı)</span>':'')+'</td><td>'+n.rssi+' dBm <span class="ac">'+rssiBar(n.rssi)+'</span></td><td>'+(n.open?'Açık':'Şifreli')+'</td><td><button class="b" type="button" data-i="'+i+'">Seç</button></td></tr>').join('')||'<tr><td colspan=4 class="dim">Ağ bulunamadı</td></tr>';
+ $('wsc').querySelectorAll('button').forEach(b=>b.onclick=()=>{const n=ns[+b.dataset.i];$('w_ssid').value=n.ssid;$('w_pass').value='';$('w_pass').placeholder=n.open?'açık ağ: boş bırakın':'';(n.open?$('wadd'):$('w_pass')).focus()})}
+$('wscan').onclick=async()=>{const b=$('wscan');b.disabled=true;$('wscs').textContent='Taranıyor…';
+ try{let j=await post('/api/wifi/scan',{start:1});const t0=Date.now();
+  while(j.state=='running'&&Date.now()-t0<30000){await new Promise(r=>setTimeout(r,1000));j=await post('/api/wifi/scan',{})}
+  wsShow(j)}catch(e){$('wscs').textContent='Tarama yapılamadı'}finally{b.disabled=false}};
 $('s_catWarn').onchange=()=>{if(!$('s_catWarn').checked&&!confirm('Uyarılar kapatılacak. Telsizin hangi frekansta yayın yaptığından siz sorumlusunuz.'))$('s_catWarn').checked=true};
 $('recon').onclick=async()=>{try{await post('/api/cluster/reconnect',{});msg('Cluster yeniden bağlanıyor')}catch(e){}};
-$('wadd').onclick=async()=>{try{await post('/api/wifi/add',{ssid:$('w_ssid').value,pass:$('w_pass').value});$('w_ssid').value=$('w_pass').value='';msg('Ağ kaydedildi');loadSettings()}catch(e){}};
+$('wadd').onclick=async()=>{try{await post('/api/wifi/add',{ssid:$('w_ssid').value,pass:$('w_pass').value});$('w_ssid').value=$('w_pass').value='';$('w_pass').placeholder='';msg('Ağ kaydedildi');loadSettings()}catch(e){}};
 $('portal').onclick=async()=>{if(!confirm('Kurulum portalı açılsın mı? Web paneli portal kapanana kadar (en çok 5 dk) çalışmaz.'))return;try{const j=await post('/api/portal',{});msg(j.info)}catch(e){}};
 const hmL=t=>new Date((t+tzOff*60)*1000).toISOString().substr(11,5);
 let catDirty=false;
@@ -250,20 +305,42 @@ function amNice(v){let b=1;while(b*10<=v)b*=10;while(b>v)b/=10;for(const m of[5,
 function amRings(R){const o=[];for(const r of[amNice(R/4),amNice(R/2)])if(r>0&&r<R*.9&&!o.includes(r))o.push(r);o.push(R);return o}
 function amCover(c,la,lo,R){const b=c.box;if(!(la>=b[0]&&la<=b[1]&&lo>=b[2]&&lo<=b[3]))return 0;const d=R/111.195,e=Math.max(Math.abs(la-d),Math.abs(la+d)),cs=e>=89?0:Math.cos(e*Math.PI/180),dl=cs<.01?180:Math.min(180,R/(111.195*cs));
  return(la-d>=b[0]&&la+d<=b[1]&&lo-dl>=b[2]&&lo+dl<=b[3])?2:1}
-async function amDraw(j){const cv=$('amap'),x=cv.getContext('2d'),W=cv.width,H=cv.height,cx=W/2,cy=H/2,rp=Math.min(W,H)/2-12,R=Math.max(1,j.rad),s=rp/R;
- const P=(la,lo)=>{const p=amProj(j.myLat,j.myLon,la,lo);return[cx+p[0]*s,cy-p[1]*s]};
- x.globalAlpha=1;x.fillStyle='#161c24';x.fillRect(0,0,W,H);x.beginPath();x.arc(cx,cy,rp,0,7);x.fillStyle='#0d1824';x.fill();
+// Yakınlaştırma/kaydırma (yalnız tarayıcıda): amV.z ölçek çarpanı (1-16), amV.ox/oy görünüm
+// merkezinin istasyondan uzaklığı (km, doğu/kuzey). Filtre yarıçapı değişince sıfırlanır.
+let amV={z:1,ox:0,oy:0},amR=0,amLastJ=null,amRaf=0;
+function amRedraw(){if(amRaf||!amLastJ)return;amRaf=requestAnimationFrame(()=>{amRaf=0;amDraw(amLastJ).catch(()=>{})})}
+function amGeom(){const cv=$('amap'),rp=Math.min(cv.width,cv.height)/2-12;return{cx:cv.width/2,cy:cv.height/2,s0:rp/Math.max(1,amR||1),R:Math.max(1,amR||1)}}
+function amSet(v){amV=v;const cv=$('amap');cv.style.touchAction=v.z>1?'none':'pan-y';cv.style.cursor=v.z>1?'grab':'';$('amZl').textContent='×'+(Math.round(v.z*10)/10);amRedraw()}
+function amZoomBtn(f){const g=amGeom();amSet(amZoomAt(amV,f,g.cx,g.cy,g.cx,g.cy,g.s0,g.R))}
+$('amIn').onclick=()=>amZoomBtn(1.5);$('amOut').onclick=()=>amZoomBtn(1/1.5);$('amRst').onclick=()=>amSet({z:1,ox:0,oy:0});
+(()=>{const cv=$('amap'),pts=new Map();let pinch=null;
+ const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
+ cv.addEventListener('wheel',e=>{const f=e.deltaY<0?1.25:1/1.25;if((f>1&&amV.z>=AMZ_MAX)||(f<1&&amV.z<=AMZ_MIN))return;   // sınırda sayfa kayabilsin
+  e.preventDefault();const g=amGeom(),p=pos(e);amSet(amZoomAt(amV,f,p[0],p[1],g.cx,g.cy,g.s0,g.R))},{passive:false});
+ cv.addEventListener('pointerdown',e=>{pts.set(e.pointerId,pos(e));if(pts.size==2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),m:[(a[0]+b[0])/2,(a[1]+b[1])/2]}}try{cv.setPointerCapture(e.pointerId)}catch(x){}});
+ cv.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const q=pts.get(e.pointerId),p=pos(e);pts.set(e.pointerId,p);const g=amGeom();
+  if(pts.size==1){if(amV.z>1)amSet(amPanBy(amV,p[0]-q[0],p[1]-q[1],g.s0,g.R))}
+  else if(pts.size==2&&pinch){const[a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]),m=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+   let v=amPanBy(amV,m[0]-pinch.m[0],m[1]-pinch.m[1],g.s0,g.R);if(pinch.d>10&&d>10)v=amZoomAt(v,d/pinch.d,m[0],m[1],g.cx,g.cy,g.s0,g.R);pinch={d,m};amSet(v)}});
+ const up=e=>{pts.delete(e.pointerId);pinch=null};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up)})();
+async function amDraw(j){amLastJ=j;const cv=$('amap'),x=cv.getContext('2d'),W=cv.width,H=cv.height,cx=W/2,cy=H/2,rp=Math.min(W,H)/2-12,R=Math.max(1,j.rad);
+ if(R!==amR){const first=!amR;amR=R;if(!first||amV.z!=1)amSet({z:1,ox:0,oy:0})}
+ const z=amV.z,s=rp/R*z,ox=cx-amV.ox*s,oy=cy+amV.oy*s,rr=rp*z;   // (ox,oy): istasyonun tuvaldeki yeri, rr: dış halka
+ const P=(la,lo)=>{const p=amProj(j.myLat,j.myLon,la,lo);return[ox+p[0]*s,oy-p[1]*s]};
+ x.globalAlpha=1;x.fillStyle='#161c24';x.fillRect(0,0,W,H);x.beginPath();x.arc(ox,oy,rr,0,7);x.fillStyle='#0d1824';x.fill();
  let cov=0,c=null;try{c=await amLoad();cov=j.posOk?amCover(c,j.myLat,j.myLon,R):0}catch(e){c=null}
- if(c&&cov){x.save();x.beginPath();x.arc(cx,cy,rp,0,7);x.clip();x.strokeStyle='#7cb46a';x.lineWidth=1;
+ if(c&&cov){x.save();x.beginPath();x.arc(ox,oy,rr,0,7);x.clip();x.strokeStyle='#7cb46a';x.lineWidth=1;
   for(const ln of c.lines){x.beginPath();ln.forEach((p,i)=>{const q=P(p[0],p[1]);i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1])});x.stroke()}x.restore()}
- const rs=amRings(R);x.font='13px system-ui,sans-serif';
- rs.forEach((r,i)=>{x.beginPath();x.arc(cx,cy,r*s,0,7);x.strokeStyle=i==rs.length-1?'#78909c':'#3b4c57';x.lineWidth=1;x.stroke();if(r*s>=18){x.fillStyle='#8b98a5';x.fillText((Math.round(r*10)/10)+' km',cx+r*s*.7071+3,cy-r*s*.7071-3)}});
- if(j.al>0&&j.al<=R){x.beginPath();x.arc(cx,cy,j.al*s,0,7);x.strokeStyle='#c99a06';x.lineWidth=2;x.stroke()}
- x.fillStyle='#8b98a5';x.fillText('K',cx+4,cy-rp+14);
- x.strokeStyle='#ff1744';x.lineWidth=2;x.beginPath();x.moveTo(cx-9,cy);x.lineTo(cx+9,cy);x.moveTo(cx,cy-9);x.lineTo(cx,cy+9);x.stroke();
+ const rs=amRings(R),rz=z>1?amRings(R/z).filter(r=>!rs.includes(r)):[];x.font='13px system-ui,sans-serif';
+ const ring=(r,col)=>{x.beginPath();x.arc(ox,oy,r*s,0,7);x.strokeStyle=col;x.lineWidth=1;x.stroke();if(r*s>=18){x.fillStyle='#8b98a5';x.fillText((Math.round(r*10)/10)+' km',ox+r*s*.7071+3,oy-r*s*.7071-3)}};
+ rz.forEach(r=>ring(r,'#2a3843'));rs.forEach((r,i)=>ring(r,i==rs.length-1?'#78909c':'#3b4c57'));
+ if(j.al>0&&j.al<=R){x.beginPath();x.arc(ox,oy,j.al*s,0,7);x.strokeStyle='#c99a06';x.lineWidth=2;x.stroke()}
+ x.fillStyle='#8b98a5';x.fillText('K',ox+4,oy-rr+14);
+ x.strokeStyle='#ff1744';x.lineWidth=2;x.beginPath();x.moveTo(ox-9,oy);x.lineTo(ox+9,oy);x.moveTo(ox,oy-9);x.lineTo(ox,oy+9);x.stroke();
  const fade=a=>{if(!j.maxAge||a<=0)return 1;const f=a/j.maxAge;return f<=.25?1:f>=1?80/255:(255-175*(f-.25)/.75)/255};
- const colOf=st=>st.in?'#ffc107':st.mov?'#4fc3f7':'#e6edf3',pts=[];let out=0;
- for(const st of j.st){const p=P(st.lat,st.lon);if(Math.hypot(p[0]-cx,p[1]-cy)>rp+4){out++;continue}pts.push({st,x:p[0],y:p[1],w:x.measureText(st.call).width+2,h:15})}
+ const colOf=st=>st.in?'#ffc107':st.mov?'#4fc3f7':'#e6edf3',pts=[];let out=0,hid=0;
+ for(const st of j.st){const p=P(st.lat,st.lon);if(Math.hypot(p[0]-ox,p[1]-oy)>rr+4){out++;continue}
+  if(p[0]<-20||p[1]<-20||p[0]>W+20||p[1]>H+20){hid++;continue}pts.push({st,x:p[0],y:p[1],w:x.measureText(st.call).width+2,h:15})}
  for(const o of pts){const st=o.st;x.globalAlpha=fade(st.age);x.strokeStyle=x.fillStyle=colOf(st);
   if(st.crs>=1&&st.crs<=360&&(st.mov||st.spd>0)){const a=st.crs*Math.PI/180,tx=o.x+Math.sin(a)*16,ty=o.y-Math.cos(a)*16;x.lineWidth=1.5;x.beginPath();x.moveTo(o.x,o.y);x.lineTo(tx,ty);
    for(const d of[a+Math.PI-.52,a+Math.PI+.52]){x.moveTo(tx,ty);x.lineTo(tx+Math.sin(d)*5,ty-Math.cos(d)*5)}x.stroke()}
@@ -273,13 +350,24 @@ async function amDraw(j){const cv=$('amap'),x=cv.getContext('2d'),W=cv.width,H=c
   for(const [bx,by] of cand){const b={x:bx,y:by,w,h};if(bx<0||by<0||bx+w>W||by+h>H||placed.some(p=>ov(b,p))||pts.some((q,k)=>k!=i&&ov(b,{x:q.x-4,y:q.y-4,w:9,h:9})))continue;
    placed.push(b);x.globalAlpha=1;x.fillStyle='#0d1824';x.fillRect(b.x,b.y,w,h);x.globalAlpha=fade(o.st.age);x.fillStyle=colOf(o.st);x.fillText(o.st.call,b.x+1,b.y+12);break}});
  x.globalAlpha=1;
- $('aminfo').innerHTML='Merkez '+esc(j.loc)+' (artı) · halkalar '+rs.map(r=>Math.round(r*10)/10).join(' / ')+' km (dış halka = filtre yarıçapı) · <span style="color:#c99a06">sarı halka</span>: alarm '+(j.al?j.al+' km'+(j.al>R?' (harita dışı)':''):'kapalı')+' · mavi: hareketli, beyaz: sabit, soluk: eski · '+pts.length+' istasyon'+(out?' (+'+out+' halka dışı)':'')+' · '
+ $('aminfo').innerHTML='Merkez '+esc(j.loc)+' (artı) · halkalar '+rs.map(r=>Math.round(r*10)/10).join(' / ')+' km (dış halka = filtre yarıçapı) · <span style="color:#c99a06">sarı halka</span>: alarm '+(j.al?j.al+' km'+(j.al>R?' (harita dışı)':''):'kapalı')+' · mavi: hareketli, beyaz: sabit, soluk: eski · '+pts.length+' istasyon'+(out?' (+'+out+' halka dışı)':'')+(hid?' (+'+hid+' görünüm dışı)':'')+(z>1?' · yakınlaştırma ×'+(Math.round(z*10)/10):'')+' · '
   +(cov==0?'<span style="color:var(--poor)">Bu bölge için kıyı verisi yok</span>':cov==1?'<span style="color:#c99a06">Kıyı verisi kısmi</span> (Natural Earth 1:10m)':'Kıyı: Natural Earth 1:10m (kamu malı)')}
 async function loadNotify(){const j=await get('/api/notify');
  $('nfl').innerHTML=j.items.map(n=>'<div>'+hmL(n.t)+' TA · <b>'+esc(n.kind)+'</b> · '+esc(n.text)+(n.quiet?' <span class="dim">(sessiz)</span>':'')+'</div>').join('')||'Bildirim yok'}
 function cur(){return document.querySelector('nav button.on').dataset.t}
-function refreshTab(){const t=cur();if(t=='saat'||t=='yay')loadSolar().catch(()=>{});if(t=='saat'){loadWeather().catch(()=>{});loadNotify().catch(()=>{})}if(t=='dx')loadSpots().catch(()=>{});if(t=='sat')loadSat(true).catch(()=>{});if(t=='aprs')loadAprs().catch(()=>{});if(t=='set')loadSettings().catch(()=>{})}
-$('pw').value=sessionStorage.getItem('pw')||'';
-loadState();loadBands().catch(()=>{});refreshTab();setInterval(tick,250);setInterval(loadState,10000);
-setInterval(()=>{const t=cur();if(t=='dx'&&$('fa').checked)loadSpots().catch(()=>{});if(t=='saat'||t=='yay')loadSolar().catch(()=>{});if(t=='saat'){loadWeather().catch(()=>{});loadNotify().catch(()=>{})}if(t=='sat')loadSat(false).catch(()=>{});if(t=='aprs')loadAprs().catch(()=>{})},10000);
+// Yoklama (2026-12-07, ekran titremesi): her 10 sn yalnız küçük /api/state çekilir; sekmenin
+// verisi yalnız cihazdaki sürüm sayacı değiştiyse ya da en çok "maxAge" geçtiyse yeniden
+// istenir. Sekme gizliyken (document.hidden) hiç istek gönderilmez.
+const seen={},lastAt={};
+function mark(k){seen[k]=st&&st.ver?st.ver[k]:undefined;lastAt[k]=Date.now()}
+function due(k,maxAge){const v=st&&st.ver?st.ver[k]:undefined;if(seen[k]!==v||!lastAt[k]||Date.now()-lastAt[k]>=maxAge){seen[k]=v;lastAt[k]=Date.now();return true}return false}
+function refreshTab(){const t=cur();if(t=='saat'||t=='yay'){mark('solar');loadSolar().catch(()=>{})}if(t=='saat'){mark('wx');mark('nf');loadWeather().catch(()=>{});loadNotify().catch(()=>{})}if(t=='dx'){mark('spot');loadSpots().catch(()=>{})}if(t=='sat'){mark('sat');loadSat(true).catch(()=>{})}if(t=='aprs'){mark('aprs');loadAprs().catch(()=>{})}if(t=='set')loadSettings().catch(()=>{})}
+async function poll(){if(document.hidden)return;await loadState();if(!st||!st.ver)return;const t=cur();
+ if((t=='saat'||t=='yay')&&due('solar',60000))loadSolar().catch(()=>{});
+ if(t=='saat'){if(due('wx',300000))loadWeather().catch(()=>{});if(due('nf',60000))loadNotify().catch(()=>{})}
+ if(t=='dx'&&$('fa').checked&&due('spot',60000))loadSpots().catch(()=>{});
+ if(t=='sat'&&due('sat',30000))loadSat(false).catch(()=>{});
+ if(t=='aprs'&&due('aprs',60000))loadAprs().catch(()=>{})}
+loadState().then(refreshTab);loadBands().catch(()=>{});setInterval(tick,250);setInterval(poll,10000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadState().then(refreshTab)});
 </script></body></html>)HTMLPAGE";

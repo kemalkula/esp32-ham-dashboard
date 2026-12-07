@@ -57,3 +57,20 @@ struct WlCand {
 // (kullanıcının girdiği) şifre kullanılır. Dönen: aday sayısı (<= maxOut).
 size_t wlPlan(const WlList &l, const char *cfgSsid, const char *cfgPass,
               const WlScan *scan, size_t nScan, WlCand *out, size_t maxOut);
+
+// Web paneli "Ağları tara" listesi: ham tarama sonucunu (aynı SSID birden
+// çok BSSID olabilir) tekilleştirir. Boş SSID (gizli ağ) ve 32 bayttan uzun
+// SSID atlanır; aynı SSID'de en güçlü RSSI kalır, herhangi bir BSSID'si
+// açıksa (şifresiz) "open" true olur; RSSI'ye göre azalan (eşitse SSID'ye
+// göre) sıralanır. Dönen: çıktı sayısı (<= maxOut).
+struct WlScanRaw {
+    const char *ssid;
+    int         rssi;
+    bool        open;
+};
+struct WlScanItem {
+    char   ssid[WL_SSID_MAX + 1];
+    int8_t rssi;
+    bool   open;
+};
+size_t wlScanMerge(const WlScanRaw *raw, size_t nRaw, WlScanItem *out, size_t maxOut);

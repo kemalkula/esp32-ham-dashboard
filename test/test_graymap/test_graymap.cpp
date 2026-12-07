@@ -37,7 +37,10 @@ static void test_maske_satirlari_tam() {
 static void test_maske_bilinen_noktalar() {
     // Kara
     TEST_ASSERT_TRUE(gmIsLand(41.68, 26.56));    // Edirne
-    // Not: KN41GX karesinin merkezi (41.98K 28.54D) İğneada açığında, Karadeniz'de
+    // İstasyon: KN40GX karesinin merkezi (40.98K 28.54D, Büyükçekmece). Gerçekte koy
+    // ağzında, kıyıya ~1 km (1:10m); 1:110m maskenin ~0,56°'lik pikselinde Trakya karası.
+    TEST_ASSERT_TRUE(gmIsLand(40.98, 28.54));
+    // Eski (yanlış) lokatör KN41GX'in merkezi (41.98K 28.54D) Karadeniz'de: bilinen deniz noktası
     TEST_ASSERT_FALSE(gmIsLand(41.98, 28.54));
     TEST_ASSERT_TRUE(gmIsLand(39.93, 32.85));    // Ankara
     TEST_ASSERT_TRUE(gmIsLand(23.0, 10.0));      // Sahra

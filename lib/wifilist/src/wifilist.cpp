@@ -128,3 +128,51 @@ size_t wlPlan(const WlList &l, const char *cfgSsid, const char *cfgPass,
     for (size_t i = 0; i < n; i++) out[i] = pool[i];
     return n;
 }
+
+// ---------------------------------------------------------------------
+//  Tarama listesi (web paneli "Ağları tara")
+// ---------------------------------------------------------------------
+static bool scanSsidOk(const char *s) {
+    if (!s || !*s) return false;                    // gizli ağ
+    return strlen(s) <= WL_SSID_MAX;
+}
+
+// a, b'den önce mi: RSSI büyük önce, eşitse SSID alfabetik
+static bool scanBefore(const WlScanItem &a, const WlScanItem &b) {
+    if (a.rssi != b.rssi) return a.rssi > b.rssi;
+    return strcmp(a.ssid, b.ssid) < 0;
+}
+
+size_t wlScanMerge(const WlScanRaw *raw, size_t nRaw, WlScanItem *out, size_t maxOut) {
+    if (!raw || !out || maxOut == 0) return 0;
+    size_t n = 0;
+    for (size_t i = 0; i < nRaw; i++) {
+        if (!scanSsidOk(raw[i].ssid)) continue;
+        bool seen = false;                          // aynı SSID daha önce işlendi mi
+        for (size_t j = 0; j < i && !seen; j++)
+            seen = scanSsidOk(raw[j].ssid) && !strcmp(raw[j].ssid, raw[i].ssid);
+        if (seen) continue;
+        WlScanItem it;
+        copyStr(it.ssid, sizeof(it.ssid), raw[i].ssid);
+        int best = raw[i].rssi;
+        bool open = raw[i].open;
+        for (size_t k = i + 1; k < nRaw; k++) {
+            if (!raw[k].ssid || strcmp(raw[k].ssid, raw[i].ssid)) continue;
+            if (raw[k].rssi > best) best = raw[k].rssi;
+            open = open || raw[k].open;
+        }
+        if (best > 0) best = 0;                     // RSSI dBm: 0'dan büyük olamaz
+        if (best < -127) best = -127;
+        it.rssi = (int8_t)best;
+        it.open = open;
+        // Sıralı ekleme; liste doluysa en zayıftan güçlüyse onun yerine
+        size_t pos = n;
+        while (pos > 0 && scanBefore(it, out[pos - 1])) pos--;
+        if (pos >= maxOut) continue;
+        size_t last = n < maxOut ? n : maxOut - 1;  // kaydırılacak son yer
+        for (size_t m = last; m > pos; m--) out[m] = out[m - 1];
+        out[pos] = it;
+        if (n < maxOut) n++;
+    }
+    return n;
+}

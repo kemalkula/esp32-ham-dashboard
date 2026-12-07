@@ -35,6 +35,7 @@
 #include "sat.h"
 #include "aprs_is.h"
 #include "aprsmap.h"
+#include "net.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -87,6 +88,52 @@ static bool checkAuth() {
 static String argStr(const char *name) { return s_srv->hasArg(name) ? s_srv->arg(name) : String(); }
 
 // ---------------------------------------------------------------------
+//  Büyük, flash'taki yanıtlar (sayfa ~37 KB, kıyı ~17 KB, kara maskesi ~4 KB)
+//
+//  Ekran titremesi (2026-12-07): bu kartta flash ile PSRAM aynı MSPI veri
+//  yolunu paylaşır (Arduino ön derlemesinde kod/rodata flash'tan çalışır,
+//  CONFIG_SPIRAM_FETCH_INSTRUCTIONS/RODATA kapalı). RGB panelin bounce ISR'ı
+//  (çekirdek 1) her ~0,5 ms'de PSRAM'deki çerçeve tamponundan 16 KB okumak
+//  zorunda; çekirdek 0'da onlarca KB'lık bir flash okuması bir hamlede
+//  gönderilirse veri yolu ISR'ı geciktirir, tampon zamanında dolmaz ve ekran
+//  bir kare kayar/titrer. Bu yüzden: (1) 1 KB'lık parçalar, aralarında 1 ms
+//  bekleme (veri yolu ISR'a bırakılır); (2) ETag ile tarayıcı aynı veriyi
+//  ikinci kez indirmez (304, gövde yok).
+// ---------------------------------------------------------------------
+static void sendPaced(const void *data, size_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    while (len) {
+        if (!s_srv->client().connected()) return;   // tarayıcı koptu: kalan parçaları boşuna yazma
+        size_t n = len < 1024 ? len : 1024;
+        s_srv->sendContent((const char *)p, n);
+        p += n;
+        len -= n;
+        if (len) vTaskDelay(pdMS_TO_TICKS(1));
+    }
+}
+
+// İçerik özeti (FNV-1a, 32 bit) -> "\"xxxxxxxx\"". Açılışta bir kez hesaplanır.
+static void makeEtag(char out[12], const void *a, size_t an, const void *b = nullptr, size_t bn = 0) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < an; i++) { h ^= ((const uint8_t *)a)[i]; h *= 16777619u; }
+    for (size_t i = 0; i < bn; i++) { h ^= ((const uint8_t *)b)[i]; h *= 16777619u; }
+    snprintf(out, 12, "\"%08lx\"", (unsigned long)h);
+}
+
+// Tarayıcının elindeki sürüm aynıysa 304 gönderir (gövde yok) ve true döner.
+static bool notModified(const char *etag) {
+    s_srv->sendHeader("ETag", etag);
+    s_srv->sendHeader("Cache-Control", "no-cache");   // her seferinde doğrula: güncellemede eski kalmaz
+    if (s_srv->header("If-None-Match") == etag) {
+        s_srv->send(304);
+        return true;
+    }
+    return false;
+}
+
+static char s_etagPage[12], s_etagMask[12], s_etagCoast[12];
+
+// ---------------------------------------------------------------------
 //  GET /api/state
 // ---------------------------------------------------------------------
 static void hState() {
@@ -127,6 +174,19 @@ static void hState() {
     jwKInt(w, "psram", (long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     jwKInt(w, "uptime", (long)(millis() / 1000));
     jwKBool(w, "screenOn", !g_screenOff);        // ekran koruyucu arka ışığı kapattı mı
+    jwKInt(w, "clockView", s.clockView);         // SAAT: 0 iki saat, 1 yalnız UTC, 2 yalnız yerel (cihazla ortak)
+    // Veri sürümleri: sayfa yalnız değişen veriyi yeniden çeker (titremeyi azaltmak için az istek)
+    jwKey(w, "ver");
+    jwObjOpen(w);
+    jwKInt(w, "solar", (long)g_solarVersion);
+    jwKInt(w, "wx", (long)g_wxVersion);
+    jwKInt(w, "spot", (long)g_spotVersion);
+    jwKInt(w, "nf", (long)g_notifyVersion);
+    jwKInt(w, "sat", (long)g_satVersion);
+    jwKInt(w, "aprs", (long)g_aprsVersion);
+    jwKInt(w, "set", (long)g_settingsVersion);
+    jwKInt(w, "cat", (long)g_catVersion);
+    jwObjClose(w);
     // Pil (AYARLAR "Pil ölçümü" kapalıyken yalnız enabled:false)
     {
         BatInfo b = batMonGet();
@@ -232,11 +292,11 @@ static void hSolar() {
 static void hLandmask() {
     const size_t ofsLen = sizeof(gmMaskRowOfs);              // (GM_H+1) * 2
     const size_t rleLen = gmMaskRowOfs[GM_H];
-    s_srv->sendHeader("Cache-Control", "max-age=86400");
+    if (notModified(s_etagMask)) return;
     s_srv->setContentLength(ofsLen + rleLen);
     s_srv->send(200, "application/octet-stream", "");
-    s_srv->sendContent((const char *)gmMaskRowOfs, ofsLen);   // ESP32 little-endian
-    s_srv->sendContent((const char *)gmMaskRle, rleLen);
+    sendPaced(gmMaskRowOfs, ofsLen);                          // ESP32 little-endian
+    sendPaced(gmMaskRle, rleLen);
 }
 
 // ---------------------------------------------------------------------
@@ -254,12 +314,12 @@ static void hCoast() {
     memcpy(h, "CST1", 4);
     memcpy(h + 4, v, sizeof(v));                                // ESP32 little-endian
     const size_t ofsLen = ((size_t)c.nLines + 1) * 4;
-    s_srv->sendHeader("Cache-Control", "max-age=86400");
+    if (notModified(s_etagCoast)) return;
     s_srv->setContentLength(sizeof(h) + ofsLen + c.streamLen);
     s_srv->send(200, "application/octet-stream", "");
     s_srv->sendContent((const char *)h, sizeof(h));
-    s_srv->sendContent((const char *)c.lineOfs, ofsLen);
-    s_srv->sendContent((const char *)c.stream, c.streamLen);
+    sendPaced(c.lineOfs, ofsLen);
+    sendPaced(c.stream, c.streamLen);
 }
 
 // ---------------------------------------------------------------------
@@ -489,6 +549,7 @@ static void putSettings(JsonW &w, const Settings &s) {
     snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.ntEnd / 60), (unsigned)(s.ntEnd % 60));
     jwKStr(w, "ntEnd", hm);
     jwKBool(w, "batOn", s.batOn);        // pil ölçümü (IO6), varsayılan kapalı
+    jwKInt(w, "clockView", s.clockView); // SAAT görünümü (ekranda saate dokununca değişen ayar)
     // 2026-12-06: harita, uydu, APRS-IS, bildirim
     jwKInt(w, "gmMin", s.gmMin);
     jwKInt(w, "satGrp", s.satGrp);
@@ -562,7 +623,7 @@ static void hSettingsPost() {
     }
     if ((v = argStr("loc")).length()) {
         v.trim(); v.toUpperCase();
-        if (!locValid(v.c_str())) { sendErr(400, "lokatör geçersiz (4 ya da 6 karakter, ör. KN41GX)"); return; }
+        if (!locValid(v.c_str())) { sendErr(400, "lokatör geçersiz (4 ya da 6 karakter, ör. KN40GX)"); return; }
         strlcpy(s.locator, v.c_str(), sizeof(s.locator));
     }
     if ((v = argStr("chost")).length()) {
@@ -715,6 +776,11 @@ static void hSettingsPost() {
     if ((v = argStr("catWarn")).length()) {   // kapatma onayı sayfada (confirm)
         if (!parseOnOff(v, &s.catWarn)) { sendErr(400, "catWarn 0/1 olmalı"); return; }
     }
+    if ((v = argStr("clockView")).length()) {   // SAAT sekmesinde saate tıklama (cihazdaki dokunmayla aynı ayar)
+        long long cv;
+        if (!parseUIntRange(v, 0, 2, &cv)) { sendErr(400, "clockView 0, 1 ya da 2 olmalı"); return; }
+        s.clockView = clkViewSanitize((int)cv);
+    }
     if ((v = argStr("newpass")).length()) {
         if (v.length() < 4 || v.length() >= sizeof(s.webPass)) { sendErr(400, "yeni şifre 4-32 karakter olmalı"); return; }
         if (!asciiPrintable(v.c_str())) { sendErr(400, "şifre yalnız ASCII olmalı (Türkçe harf olmaz)"); return; }
@@ -771,6 +837,48 @@ static void hWifiDelete() {
     String ssid = argStr("ssid");
     if (!wifiStoreRemoveSsid(ssid.c_str())) { sendErr(404, "bu adda kayıtlı ağ yok"); return; }
     hWifiGet();
+}
+
+// POST /api/wifi/scan  (yetkili). start=1: tarama başlat (Wi-Fi görevinde
+// asenkron; bu handler beklemez). Her çağrı son durumu ve listeyi döndürür;
+// sayfa "running" bitene kadar ~1 sn'de bir yoklar. Şifre/BSSID gönderilmez.
+static void hWifiScan() {
+    if (!checkAuth()) return;
+    bool startReq = argStr("start") == "1";
+    bool started = false;
+    if (startReq) {
+        if (g_wifiState != WS_CONNECTED) { sendErr(409, "Wi-Fi bağlı değil"); return; }
+        started = wifiScanRequest();
+    }
+    WlScanItem *items = (WlScanItem *)heap_caps_malloc(sizeof(WlScanItem) * WIFI_SCAN_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!items) { sendErr(500, "bellek yetmedi"); return; }
+    uint8_t st = WSCAN_IDLE;
+    uint32_t age = 0;
+    int n = wifiScanGet(items, WIFI_SCAN_MAX, &st, &age);
+    WlList saved;
+    wifiStoreGet(saved);
+    static const char *ST_TXT[] = {"idle", "running", "done", "failed"};
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKStr(w, "state", ST_TXT[st & 3]);
+    jwKBool(w, "started", started);
+    jwKInt(w, "ageSec", (long)(age / 1000));
+    jwKey(w, "nets");
+    jwArrOpen(w);
+    for (int i = 0; st == WSCAN_DONE && i < n; i++) {
+        jwObjOpen(w);
+        jwKStr(w, "ssid", items[i].ssid);
+        jwKInt(w, "rssi", items[i].rssi);
+        jwKBool(w, "open", items[i].open);
+        jwKBool(w, "saved", wlFind(saved, items[i].ssid) >= 0);
+        jwObjClose(w);
+    }
+    jwArrClose(w);
+    jwObjClose(w);
+    memset(&saved, 0, sizeof(saved));   // kayıtlı şifrelerin kopyası yığında kalmasın
+    heap_caps_free(items);
+    sendJson(w);
 }
 
 static void hPortal() {
@@ -969,8 +1077,11 @@ static void hNotify() {
 }
 
 static void hRoot() {
-    s_srv->sendHeader("Cache-Control", "no-cache");
-    s_srv->send_P(200, "text/html; charset=utf-8", WEB_PAGE_HTML, strlen_P(WEB_PAGE_HTML));
+    if (notModified(s_etagPage)) return;
+    const size_t n = strlen_P(WEB_PAGE_HTML);
+    s_srv->setContentLength(n);
+    s_srv->send(200, "text/html; charset=utf-8", "");
+    sendPaced(WEB_PAGE_HTML, n);
 }
 
 static void hNotFound() { sendErr(404, "bulunamadı"); }
@@ -990,6 +1101,7 @@ static void setupRoutes() {
     s_srv->on("/api/wifi", HTTP_GET, hWifiGet);
     s_srv->on("/api/wifi/add", HTTP_POST, hWifiAdd);
     s_srv->on("/api/wifi/delete", HTTP_POST, hWifiDelete);
+    s_srv->on("/api/wifi/scan", HTTP_POST, hWifiScan);
     s_srv->on("/api/portal", HTTP_POST, hPortal);
     s_srv->on("/api/cluster/reconnect", HTTP_POST, hClusterReconnect);
     s_srv->on("/api/screen/wake", HTTP_POST, hScreenWake);
@@ -997,8 +1109,8 @@ static void setupRoutes() {
     s_srv->on("/api/notify", HTTP_GET, hNotify);
     s_srv->on("/api/aprs", HTTP_GET, hAprs);
     s_srv->onNotFound(hNotFound);
-    static const char *hdrs[] = {"Authorization"};
-    s_srv->collectHeaders(hdrs, 1);
+    static const char *hdrs[] = {"Authorization", "If-None-Match"};
+    s_srv->collectHeaders(hdrs, 2);
 }
 
 static void webTask(void *) {
@@ -1040,6 +1152,9 @@ static void webTask(void *) {
 void webStart() {
     s_json = (char *)heap_caps_malloc(JSON_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_json) { Serial.println("[WEB] JSON tamponu ayrilamadi, web paneli kapali"); return; }
+    makeEtag(s_etagPage, WEB_PAGE_HTML, strlen_P(WEB_PAGE_HTML));
+    makeEtag(s_etagMask, gmMaskRowOfs, sizeof(gmMaskRowOfs), gmMaskRle, gmMaskRowOfs[GM_H]);
+    makeEtag(s_etagCoast, amCoast.lineOfs, ((size_t)amCoast.nLines + 1) * 4, amCoast.stream, amCoast.streamLen);
     s_srv = new WebServer(80);
     setupRoutes();
     // Çekirdek 0, düşük öncelik: Wi-Fi/cluster'ı ve LVGL'i (çekirdek 1) bekletmez

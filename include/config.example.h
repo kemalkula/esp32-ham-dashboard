@@ -19,7 +19,7 @@
 
 // ---------------- İstasyon ----------------
 #define STATION_CALLSIGN    "TA1KE"
-#define STATION_LOCATOR     "KN41GX"      // Maidenhead (6 karakter)
+#define STATION_LOCATOR     "KN40GX"      // Maidenhead (6 karakter)
 
 // ---------------- DX Cluster (telnet) ----------------
 // Varsayılan: VE7CC CC-Cluster düğümü. Alternatifler README'de.

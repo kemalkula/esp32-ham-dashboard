@@ -198,8 +198,129 @@ static bool connectRound(uint32_t attempt) {
     return false;
 }
 
+// ---------------------------------------------------------------------
+//  Web paneli "Ağları tara": istek bayrağı web görevinden gelir, tarama bu
+//  (Wi-Fi) görevde ASENKRON başlatılır ve yoklanır. Böylece WiFi tarama
+//  durumuna tek görev dokunur, connectRound'un bloklayıcı taramasıyla
+//  çakışmaz, web handler'ı hiç beklemez. Sonuç PSRAM'de (~0,9 KB).
+// ---------------------------------------------------------------------
+static volatile bool s_scanReq = false;
+static bool          s_scanRunning = false;
+static uint32_t      s_scanStartMs = 0;
+static volatile uint8_t  s_scanState = WSCAN_IDLE;
+static volatile uint32_t s_scanDoneMs = 0;
+static WlScanItem   *s_scanRes = nullptr;          // PSRAM, WIFI_SCAN_MAX öğe
+static volatile int  s_scanCount = 0;
+static portMUX_TYPE  s_scanMux = portMUX_INITIALIZER_UNLOCKED;
+
+bool wifiScanRequest() {
+    // Durum ÖNCE "sürüyor" yapılır, bayrak SONRA: Wi-Fi görevi (öncelik 3) araya
+    // girip isteği hemen başarısız bitirirse (scanFail -> FAILED) bu yazım onu
+    // ezmesin; aksi hâlde durum kalıcı RUNNING kalır ve tarama bir daha başlamaz.
+    bool ok = false;
+    portENTER_CRITICAL(&s_scanMux);
+    if (s_scanState != WSCAN_RUNNING && !s_scanReq) {
+        s_scanState = WSCAN_RUNNING;  // web hemen "sürüyor" görsün
+        s_scanReq = true;
+        ok = true;
+    }
+    portEXIT_CRITICAL(&s_scanMux);
+    return ok;
+}
+
+int wifiScanGet(WlScanItem *out, int maxOut, uint8_t *state, uint32_t *ageMs) {
+    int n = 0;
+    portENTER_CRITICAL(&s_scanMux);
+    if (s_scanRes && out) {
+        n = s_scanCount < maxOut ? s_scanCount : maxOut;
+        memcpy(out, s_scanRes, sizeof(WlScanItem) * (size_t)n);
+    }
+    if (state) *state = s_scanState;
+    if (ageMs) *ageMs = s_scanDoneMs ? millis() - s_scanDoneMs : 0;
+    portEXIT_CRITICAL(&s_scanMux);
+    return n;
+}
+
+// Ara tamponlar (~3 KB): dahili RAM'i şişirmesin diye PSRAM'de, ilk taramada ayrılır
+struct ScanWork {
+    char       names[WIFI_SCAN_RAW_MAX][WL_SSID_MAX + 1];
+    WlScanRaw  raw[WIFI_SCAN_RAW_MAX];
+    WlScan     known[WIFI_SCAN_RAW_MAX];
+    WlScanItem tmp[WIFI_SCAN_MAX];
+};
+static ScanWork *s_scanWork = nullptr;
+
+static void scanFinish(int n) {
+    char (*names)[WL_SSID_MAX + 1] = s_scanWork->names;
+    WlScanRaw  *raw = s_scanWork->raw;
+    WlScan     *known = s_scanWork->known;
+    WlScanItem *tmp = s_scanWork->tmp;
+    size_t nr = 0;
+    for (int i = 0; i < n && nr < WIFI_SCAN_RAW_MAX; i++) {
+        String s = WiFi.SSID(i);
+        if (s.length() == 0 || s.length() > WL_SSID_MAX) continue;
+        strlcpy(names[nr], s.c_str(), sizeof(names[nr]));
+        raw[nr].ssid = names[nr];
+        raw[nr].rssi = WiFi.RSSI(i);
+        raw[nr].open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+        known[nr].ssid = names[nr];
+        known[nr].rssi = raw[nr].rssi;
+        nr++;
+    }
+    WiFi.scanDelete();
+    size_t m = wlScanMerge(raw, nr, tmp, WIFI_SCAN_MAX);
+    wifiStoreSetScan(known, nr);                    // kayıtlı ağların "Son RSSI"si de tazelensin
+    portENTER_CRITICAL(&s_scanMux);
+    if (s_scanRes) memcpy(s_scanRes, tmp, sizeof(WlScanItem) * m);
+    s_scanCount = s_scanRes ? (int)m : 0;
+    s_scanDoneMs = millis();
+    s_scanState = WSCAN_DONE;
+    portEXIT_CRITICAL(&s_scanMux);
+    Serial.printf("[WiFi] Web taramasi: %d kayit, %u ag\n", n, (unsigned)m);
+}
+
+static void scanFail(const char *why) {
+    WiFi.scanDelete();
+    portENTER_CRITICAL(&s_scanMux);
+    s_scanCount = 0;
+    s_scanDoneMs = millis();
+    s_scanState = WSCAN_FAILED;
+    portEXIT_CRITICAL(&s_scanMux);
+    Serial.printf("[WiFi] Web taramasi basarisiz: %s\n", why);
+}
+
+// Wi-Fi görevi döngüsünden çağrılır. Dönen: tarama sürüyor mu.
+static bool scanService() {
+    if (s_scanReq && !s_scanRunning) {
+        s_scanReq = false;
+        if (!s_scanRes)
+            s_scanRes = (WlScanItem *)heap_caps_calloc(WIFI_SCAN_MAX, sizeof(WlScanItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_scanWork)
+            s_scanWork = (ScanWork *)heap_caps_calloc(1, sizeof(ScanWork), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_scanRes || !s_scanWork) { scanFail("bellek"); return false; }
+        if (!wifiUp()) { scanFail("Wi-Fi bagli degil"); return false; }
+        int16_t r = WiFi.scanNetworks(true, false);       // asenkron: hemen döner
+        if (r == WIFI_SCAN_FAILED) { scanFail("baslatilamadi"); return false; }
+        s_scanRunning = true;
+        s_scanStartMs = millis();
+    }
+    if (!s_scanRunning) return false;
+    int16_t n = WiFi.scanComplete();
+    if (n >= 0) {
+        s_scanRunning = false;
+        scanFinish(n);
+        return false;
+    }
+    if (n == WIFI_SCAN_FAILED || millis() - s_scanStartMs > 20000) {
+        s_scanRunning = false;
+        scanFail(n == WIFI_SCAN_FAILED ? "tarama hatasi" : "zaman asimi");
+        return false;
+    }
+    return true;                                       // WIFI_SCAN_RUNNING
+}
+
 static void wifiTask(void *) {
-    WiFi.persistent(false);              // WiFi.begin() IDF NVS'ine yazmasın (liste bizde, flash yazımı ekranı kaydırır)
+    WiFi.persistent(false);             // WiFi.begin() IDF NVS'ine yazmasın (liste bizde, flash yazımı ekranı kaydırır)
     WiFi.setHostname(WEB_HOSTNAME);      // Arduino 3.x: mode()'dan ÖNCE verilmeli
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
@@ -235,6 +356,7 @@ static void wifiTask(void *) {
     for (;;) {
         if (g_portalRequested) {
             g_portalRequested = false;
+            if (s_scanRunning) { s_scanRunning = false; scanFail("portal acildi"); }
             runPortal();
         }
         if (wifiUp()) {
@@ -248,7 +370,8 @@ static void wifiTask(void *) {
             }
             if (!lostSince) lostSince = millis();
             // 30 s kopuksa (ya da yeni ağ eklendiyse) tarayıp kayıtlı ağları sırayla dene
-            if ((millis() - lostSince > 30000 || g_wifiRetryNow) && haveAnyNet()) {
+            // (web taraması sürüyorsa önce o bitsin: iki tarama çakışmasın)
+            if (!s_scanRunning && (millis() - lostSince > 30000 || g_wifiRetryNow) && haveAnyNet()) {
                 g_wifiRetryNow = false;
                 Serial.println("[WiFi] Yeniden baglaniliyor (tarama)");
                 if (g_wifiState != WS_FAILED) g_wifiState = WS_CONNECTING;
@@ -261,7 +384,8 @@ static void wifiTask(void *) {
             g_timeSynced = true;
             Serial.println("[NTP] Saat senkron");
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        // Web paneli taraması: sürerken 250 ms'de bir yokla
+        vTaskDelay(pdMS_TO_TICKS(scanService() || s_scanReq ? 250 : 1000));
     }
 }
 

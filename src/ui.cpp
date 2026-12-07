@@ -703,7 +703,7 @@ static void buildClockTab(lv_obj_t *tab) {
     lv_obj_add_event_cb(clkPanBig, onClockTap, LV_EVENT_CLICKED, (void *)(uintptr_t)CLK_BOTH);
     clkInfo = mkLabel(tab, &font_tr_16, COL_DIM, "NTP bekleniyor...");
     lv_obj_align(clkInfo, LV_ALIGN_TOP_MID, 0, 172);
-    // Gün doğumu/batımı + gray line (KN41GX ya da ayardaki lokatör)
+    // Gün doğumu/batımı + gray line (KN40GX ya da ayardaki lokatör)
     clkSun = mkLabel(tab, &font_tr_20, COL_TEXT, "");
     lv_label_set_recolor(clkSun, true);
     lv_label_set_long_mode(clkSun, LV_LABEL_LONG_CLIP);
@@ -2202,7 +2202,7 @@ static void onSaveSettings(lv_event_t *) {
     const char *host = lv_textarea_get_text(taHost);
     long port = atol(lv_textarea_get_text(taPort));
     if (!callValid(call)) { setMsg(setStatus, false, "Çağrı işareti geçersiz: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)"); return; }
-    if (!locValid(loc)) { setMsg(setStatus, false, "Lokatör geçersiz: 4 ya da 6 karakter (ör. KN41GX)"); return; }
+    if (!locValid(loc)) { setMsg(setStatus, false, "Lokatör geçersiz: 4 ya da 6 karakter (ör. KN40GX)"); return; }
     if (!opNameValid(name)) { setMsg(setStatus, false, "Ad soyad en çok 40 bayt olmalı (Türkçe harf 2 bayt)"); return; }
     if (!opEmailValid(mail)) { setMsg(setStatus, false, "E-posta geçersiz: içinde @ olmalı, boşluk olmamalı, en çok 64 bayt"); return; }
     if (!callValid(login)) { setMsg(setStatus, false, "Cluster girişi geçersiz: 3-15 karakter, A-Z 0-9 / -"); return; }

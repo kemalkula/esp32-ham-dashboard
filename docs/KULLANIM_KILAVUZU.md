@@ -54,7 +54,7 @@ Pano **yalnız bilgi gösterir ve dinler**. Telsizinize bağlanmaz, yayın yapma
    - Kurulum ekranı 5 dakika sonra kendiliğinden kapanır.
 4. Pano internete bağlanınca saat kendiliğinden ayarlanır (NTP). Hava durumu, bant koşulları ve uydu verileri bir iki dakika içinde gelir.
 
-> **Lokatör nedir?** Maidenhead lokatörü, dünya üzerindeki konumunuzu 4 ya da 6 karakterle anlatan bir koddur (ör. `KN41GX`). Pano gün doğumu, hava durumu, uydu açıları ve DX mesafelerini bu koda göre hesaplar. Kendi lokatörünüzü internette "Maidenhead locator" haritalarından bulabilirsiniz. 6 karakter yaklaşık 5 km hassasiyet verir.
+> **Lokatör nedir?** Maidenhead lokatörü, dünya üzerindeki konumunuzu 4 ya da 6 karakterle anlatan bir koddur (ör. `KN40GX`). Pano gün doğumu, hava durumu, uydu açıları ve DX mesafelerini bu koda göre hesaplar. Kendi lokatörünüzü internette "Maidenhead locator" haritalarından bulabilirsiniz. 6 karakter yaklaşık 5 km hassasiyet verir.
 
 ---
 
@@ -270,8 +270,11 @@ Pano ile aynı ağdaki bir bilgisayar ya da telefondan tarayıcıyla açabilirsi
 
 Ekrandaki sekmelerin hepsi burada da var. Ek olarak uydu seçimi, APRS izleme listesi ve son bildirimler buradan yönetilir.
 
-- Bilgileri görmek şifresizdir. **Ayar değiştirmek** için kullanıcı adı `admin` ve web şifresi gerekir.
-- **Varsayılan web şifresini ilk kullanımda değiştirin** (AYARLAR → Web paneli).
+- Bilgileri görmek şifresizdir. **Ayar değiştirmek** için web şifresi gerekir (kullanıcı adı `admin`). Şifre gereken bir düğmeye bastığınızda sayfa şifreyi o anda küçük bir pencerede sorar; doğru girerseniz o tarayıcı sekmesi kapanana kadar bir daha sormaz.
+- **Varsayılan web şifresini ilk kullanımda değiştirin:** web panelinde AYARLAR → **Şifre** bölümü (mevcut şifre, yeni şifre, yeni şifre tekrar, Güncelle).
+- SAAT sekmesinde bir saate tıklamak, ekrandaki gibi yalnız o saati büyük gösterir (pano ekranı da aynı görünüme geçer); büyük saate tıklayınca iki saate dönülür.
+- APRS haritasını −/+ düğmeleri, fare tekerleği ya da telefonda iki parmakla yakınlaştırabilir, yakınken sürükleyerek kaydırabilirsiniz; "Sıfırla" ilk görünüme döner.
+- AYARLAR → Kayıtlı Wi-Fi ağları → **Ağları tara**: çevredeki ağlar listelenir; birini "Seç"ince adı kutuya yazılır, yalnız şifresini girip "Ağ ekle"ye basarsınız.
 - Bağlantı şifrelenmemiştir (HTTP). Paneli yalnız güvendiğiniz ev ağında kullanın; modeminizden internete port açmayın.
 
 ---
@@ -326,7 +329,7 @@ Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj d
 | **Gray line** | Gündüz ile gece arasındaki alacakaranlık kuşağı |
 | **HF** | 3–30 MHz arası kısa dalga bantları (160–10 m) |
 | **IARU** | Uluslararası Amatör Telsiz Birliği; bant planlarını hazırlar |
-| **Lokatör** | Maidenhead konum kodu (ör. KN41GX) |
+| **Lokatör** | Maidenhead konum kodu (ör. KN40GX) |
 | **NTP** | Saati internetten ayarlayan protokol |
 | **Pile-up** | Nadir bir istasyonu aynı anda çok sayıda telsizcinin çağırması |
 | **QSO** | İki istasyon arasındaki bağlantı (görüşme) |
