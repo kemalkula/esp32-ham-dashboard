@@ -1082,6 +1082,19 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
     - **Depoda:** `include/config.example.h` ve yerel `config.h` varsayılanı (`STATION_LOCATOR`), README ve `docs/KULLANIM_KILAVUZU.md` içindeki KN41GX ve "41,98 K" örnekleri; gray line bölümündeki "istasyon noktası Karadeniz'de" notu.
     - **APRS kıyı verisi:** `lib/aprsmap/src/coast_data.cpp` 41,98 K merkezli 520 km kutuyla üretildi; yeni merkez 111 km güneyde. `python tools/gen_coast.py <ne_10m_coastline.geojson> --center=40.98,28.54` ile yeniden üretilmeli (büyük yarıçapta güney kenarı kutu dışında kalabilir).
     - **Testler:** KN41GX'e göre hesaplanmış beklenen değerler (ör. `test_satpass` Türksat 4A açıları, `test_graymap` istasyon noktası) bilinen bir nokta olarak kalabilir ya da yeni konuma göre yeniden hesaplanır; karar verilecek.
+22. **Web paneli, UYDU sekmesi: uydu seçimini kaydederken şifre akışı yeniden tasarlanmalı** *(kullanıcı notu, 2026-12-07)*. Sekmenin altındaki uydu listesinde Kaydet'e basınca şifre isteniyor, ama şifre alanı AYARLAR sekmesinde. Şimdiki sıra: önce AYARLAR'a gidip şifreyi yazmak, sonra UYDU'ya dönüp kaydetmek. Bu hatalı bir tasarım.
+    - **Öneri:** Kaydet'e basınca şifreyi aynı yerde soran bir pencere (modal) açılsın. Şifre doğruysa oturum boyunca tekrar sorulmasın (oturum/token). Şifre AYARLAR sekmesine bağlı olmasın.
+    - 26. maddeyle birlikte ele alınacak.
+23. **Web paneli, SAAT sekmesi: UTC ya da TA saatine tıklayınca hiçbir şey olmuyor** *(kullanıcı notu, 2026-12-07)*. Web arayüzü cihazdaki davranışın aynısını yapmalı.
+24. **Web paneli, APRS sekmesi: haritaya yakınlaştırma ve uzaklaştırma (zoom) eklenmeli** *(kullanıcı notu, 2026-12-07)*.
+25. **Web paneli, AYARLAR sekmesi: Wi-Fi tarama eklenmeli** *(kullanıcı notu, 2026-12-07)*. Yeni ağ eklerken SSID şimdi elle yazılıyor. Tarama ile bulunan ağlar listelensin; bir ağ seçilince SSID kendiliğinden dolsun, yalnız şifre girilsin.
+26. **Web paneli, AYARLAR sekmesi: düzgün bir Şifre bölümü olmalı** *(kullanıcı notu, 2026-12-07)*. Şimdi mevcut şifrenin girildiği yer ile yeni şifrenin belirlendiği yer birbirinden ayrı ve alakasız yerlerde. Hepsi tek bir Şifre bölümünde toplansın:
+    - mevcut şifre;
+    - yeni şifre;
+    - yeni şifre (tekrar);
+    - Güncelle düğmesi.
+
+    Madde 22 ile birlikte ele alınacak.
 
 ## Sorun olursa yedeğe dönüş
 
