@@ -14,3 +14,7 @@ include/config.h
 # İşletim sistemi
 Thumbs.db
 .DS_Store
+
+# Yerel yardımcılar: makineye özel yollar (MSVC host testleri) ve büyük ham veri
+tools/hosttest/
+tools/data/
