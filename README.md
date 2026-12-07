@@ -1077,6 +1077,12 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
     - **Maliyet:** gray line haritası kadar bir tuval (~300 KB, PSRAM; 6,5 MB boş). İki harita aynı anda görünmediği için tuval paylaşılabilir. Dahili RAM'e yük yok denecek kadar az. Yeniden çizim her pakette değil, en çok 10-30 s'de bir ve yalnız sekme açıkken. Ek ağ trafiği yok.
     - **Not:** Türkiye'de APRS trafiği seyrek; harita çoğu zaman az istasyon gösterecek, yarıçapı büyütmek işe yarar.
 
+21. **Lokatör düzeltmesi: KN41GX → KN40GX** *(kullanıcı isteği, 2026-12-07)*. Doğru lokatör **KN40GX** (merkez ~40,98° K, 28,54° D, Büyükçekmece civarı); KN41GX karesi Karadeniz'de, Trakya kıyısının ~60 km açığında. APRS haritasının merkezi bu yüzden denizde göründü (kod hatası değil, harita kayıtlı lokatörü merkez alıyor).
+    - **Kartta:** AYARLAR → İstasyon ve operatör'den (ya da web panelinden) lokatörü KN40GX yapın. Hava durumu, gün doğumu/batımı, uydu geçişleri, DX yön/mesafe, gray line ve APRS mesafeleri hemen düzelir.
+    - **Depoda:** `include/config.example.h` ve yerel `config.h` varsayılanı (`STATION_LOCATOR`), README ve `docs/KULLANIM_KILAVUZU.md` içindeki KN41GX ve "41,98 K" örnekleri; gray line bölümündeki "istasyon noktası Karadeniz'de" notu.
+    - **APRS kıyı verisi:** `lib/aprsmap/src/coast_data.cpp` 41,98 K merkezli 520 km kutuyla üretildi; yeni merkez 111 km güneyde. `python tools/gen_coast.py <ne_10m_coastline.geojson> --center=40.98,28.54` ile yeniden üretilmeli (büyük yarıçapta güney kenarı kutu dışında kalabilir).
+    - **Testler:** KN41GX'e göre hesaplanmış beklenen değerler (ör. `test_satpass` Türksat 4A açıları, `test_graymap` istasyon noktası) bilinen bir nokta olarak kalabilir ya da yeni konuma göre yeniden hesaplanır; karar verilecek.
+
 ## Sorun olursa yedeğe dönüş
 
 Bu sürüm kartta sorun çıkarırsa (görüntü yok, açılışta sürekli yeniden başlama, dokunmatik ya da Wi-Fi çalışmıyor) çalışan Arduino-ESP32 2.0.17 sürümüne dönün. Yedek klasör kendi `platformio.ini`'siyle (`espressif32@6.13.0`, ana PlatformIO kurulumu) derlenir; bu klasörle hiçbir şey paylaşmaz:
