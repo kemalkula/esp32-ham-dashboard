@@ -108,3 +108,7 @@ uint16_t aprsClampCd(int v);
 uint8_t  aprsClampAge(int v);
 // APRS-IS giriş satırı (yalnız dinleme, pass -1): out en az 128 bayt
 void aprsLoginLine(char *out, size_t n, const char *call, double lat, double lon, int radiusKm);
+// Madde 32: pass 0..32767 (kullanıcının girdiği passcode; geçersiz -> -1),
+// msgFilter: " g/TEMEL*" eklenir (çağrımıza gelen mesajlar)
+void aprsLoginLineEx(char *out, size_t n, const char *call, int pass, double lat, double lon, int radiusKm,
+                     bool msgFilter);

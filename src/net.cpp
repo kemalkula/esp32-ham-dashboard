@@ -23,6 +23,7 @@
 #include "wxparse.h"
 #include "satpass.h"
 #include "sat.h"
+#include "ota.h"
 #include "aprs_is.h"
 
 #ifndef WEATHER_URL
@@ -632,6 +633,8 @@ static void fetchTask(void *) {
         waitForWifi();
         // İlk çekimde "son güncelleme" saati 1970 görünmesin: NTP'yi en çok 20 s bekle
         for (int i = 0; i < 20 && !g_timeSynced; ++i) vTaskDelay(pdMS_TO_TICKS(1000));
+        // Madde 38: Wi-Fi ile güncelleme sürerken TLS çekimleri (dahili RAM ~40 KB) bekler
+        if (g_otaState == OTAS_RUN) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
         if ((int32_t)(millis() - nextSolar) >= 0) {
             bool ok = fetchSolar();
             // Başarılıysa SOLAR_REFRESH_MIN dk, değilse 2 dk sonra tekrar

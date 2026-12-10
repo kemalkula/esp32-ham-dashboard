@@ -429,3 +429,88 @@ bool amRedrawDue(uint32_t nowMs, uint32_t lastMs, bool everDrawn, bool dataChang
     if (dataChanged && el >= AM_REDRAW_DATA_MS) return true;
     return el >= AM_REDRAW_AGE_MS;
 }
+
+// ---------------------------------------------------------------------
+//  Yakınlaştırma / kaydırma (madde 34)
+// ---------------------------------------------------------------------
+void amZoomReset(AmZoom &v) { v.z = 1.0f; v.ox = 0.0f; v.oy = 0.0f; }
+
+static bool finiteF(float f) { return f == f && f < 3.0e38f && f > -3.0e38f; }
+
+void amZoomClamp(AmZoom &v, float R) {
+    if (!finiteF(v.z)) v.z = AMZ_MIN;
+    if (!finiteF(v.ox)) v.ox = 0.0f;
+    if (!finiteF(v.oy)) v.oy = 0.0f;
+    if (v.z < AMZ_MIN) v.z = AMZ_MIN;
+    if (v.z > AMZ_MAX) v.z = AMZ_MAX;
+    if (!(R > 0)) R = 0;
+    float lim = R * (1.0f - 1.0f / v.z);
+    float d = sqrtf(v.ox * v.ox + v.oy * v.oy);
+    if (d > lim) {
+        float k = lim > 0 ? lim / d : 0.0f;
+        v.ox *= k;
+        v.oy *= k;
+    }
+}
+
+void amZoomAt(AmZoom &v, float f, float px, float py, float cx, float cy, float s0, float R) {
+    if (!(s0 > 0) || !finiteF(f) || !(f > 0)) return;
+    float s = s0 * v.z;
+    float x = v.ox + (px - cx) / s, y = v.oy - (py - cy) / s;
+    float z = v.z * f;
+    if (z < AMZ_MIN) z = AMZ_MIN;
+    if (z > AMZ_MAX) z = AMZ_MAX;
+    float s2 = s0 * z;
+    v.z = z;
+    v.ox = x - (px - cx) / s2;
+    v.oy = y + (py - cy) / s2;
+    amZoomClamp(v, R);
+}
+
+void amZoomPanBy(AmZoom &v, float dx, float dy, float s0, float R) {
+    if (!(s0 > 0)) return;
+    float s = s0 * v.z;
+    v.ox -= dx / s;
+    v.oy += dy / s;
+    amZoomClamp(v, R);
+}
+
+void amViewApplyZoom(AmView &v, const AmZoom &z) {
+    float s = v.pxPerKm * z.z;
+    v.cx = (int)lroundf((float)v.cx - z.ox * s);
+    v.cy = (int)lroundf((float)v.cy + z.oy * s);
+    v.ringPx = (int)lroundf((float)v.ringPx * z.z);
+    if (v.ringPx < 1) v.ringPx = 1;
+    v.pxPerKm = s;
+}
+
+bool amZoomFromBlob(const float b[4], float R, AmZoom &out) {
+    amZoomReset(out);
+    if (!b) return false;
+    for (int i = 0; i < 4; i++) if (!finiteF(b[i])) return false;
+    if (!(R > 0) || fabsf(b[0] - R) > 0.5f) return false;       // başka filtre yarıçapı
+    if (b[1] < AMZ_MIN || b[1] > AMZ_MAX) return false;
+    out.z = b[1];
+    out.ox = b[2];
+    out.oy = b[3];
+    amZoomClamp(out, R);
+    return true;
+}
+
+void amZoomToBlob(const AmZoom &v, float R, float b[4]) {
+    b[0] = R;
+    b[1] = v.z;
+    b[2] = v.ox;
+    b[3] = v.oy;
+}
+
+bool amZoomSame(const AmZoom &a, const AmZoom &b) {
+    return fabsf(a.z - b.z) < 0.001f && fabsf(a.ox - b.ox) < 0.001f && fabsf(a.oy - b.oy) < 0.001f;
+}
+
+bool amZoomSaveDue(uint32_t nowMs, uint32_t lastChangeMs, uint32_t lastSaveMs, bool dirty, bool everSaved) {
+    if (!dirty) return false;
+    if (nowMs - lastChangeMs < AMZ_SAVE_IDLE_MS) return false;   // taşmaya dayanıklı
+    if (everSaved && nowMs - lastSaveMs < AMZ_SAVE_GAP_MS) return false;
+    return true;
+}

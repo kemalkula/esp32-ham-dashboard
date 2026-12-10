@@ -41,6 +41,7 @@ static int   s_ringHead = 0;     // bir sonraki yazılacak indeks
 static int   s_ringCount = 0;
 
 static const char *NVS_NS = "pano";
+static volatile int s_aprsPass = -1;   // madde 32: -1 = passcode yok
 
 void appStateInit() {
     g_dataMutex = xSemaphoreCreateMutex();
@@ -108,6 +109,9 @@ void settingsLoad() {
     s.catOn   = p.getBool("catOn", false);                         // varsayılan KAPALI
     s.catBaud = catBaudClamp(p.getULong("catBaud", CAT_BAUD_DEFAULT));
     s.catWarn = p.getBool("catWarn", true);                        // varsayılan AÇIK
+    // Madde 32: APRS-IS passcode (Settings dışında; geçersiz kayıt yok sayılır)
+    int pc = p.getInt("aprsPc", -1);
+    s_aprsPass = (pc >= 0 && pc <= 32767) ? pc : -1;
     p.end();
 
     xSemaphoreTake(g_dataMutex, portMAX_DELAY);
@@ -191,6 +195,36 @@ void settingsSetClockView(uint8_t v, bool save) {
     xSemaphoreGive(g_dataMutex);
     if (save) settingsSave();
     g_settingsVersion = g_settingsVersion + 1;
+}
+
+// ---- APRS-IS passcode (madde 32) ----
+int aprsPassGet() { return s_aprsPass; }
+
+void aprsPassSet(int v) {
+    if (v < -1 || v > 32767) return;
+    Preferences p;
+    p.begin(NVS_NS, false);
+    if (v < 0) p.remove("aprsPc");
+    else p.putInt("aprsPc", v);
+    p.end();
+    s_aprsPass = v;              // APRS görevi bağlantı anahtarında görür, yeniden bağlanır
+    g_settingsVersion = g_settingsVersion + 1;
+}
+
+// ---- APRS harita görünümü (madde 34) ----
+bool amViewLoadNvs(float out[4]) {
+    Preferences p;
+    p.begin(NVS_NS, true);
+    size_t n = p.isKey("amView") ? p.getBytes("amView", out, sizeof(float) * 4) : 0;
+    p.end();
+    return n == sizeof(float) * 4;
+}
+
+void amViewSaveNvs(const float v[4]) {
+    Preferences p;
+    p.begin(NVS_NS, false);
+    p.putBytes("amView", v, sizeof(float) * 4);
+    p.end();
 }
 
 void setIpStr(const char *ip) {

@@ -486,6 +486,124 @@ static void test_solma_ok_zamanlama() {
     TEST_ASSERT_TRUE(amRedrawDue(15000 - 16, 0xFFFFFFF0u, true, true, false));   // millis taşması
 }
 
+// ---- Madde 34: yakınlaştırma / kaydırma (web amClamp/amZoomAt/amPanBy ile aynı) ----
+static void test_zoom_sinir_ve_kirpma() {
+    AmZoom v;
+    amZoomReset(v);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, v.z);
+    v.z = 40; v.ox = 0; v.oy = 0;
+    amZoomClamp(v, 50);
+    TEST_ASSERT_EQUAL_FLOAT(AMZ_MAX, v.z);
+    v.z = 0.2f;
+    amZoomClamp(v, 50);
+    TEST_ASSERT_EQUAL_FLOAT(AMZ_MIN, v.z);
+    // x1'de kaydırma yok; x2'de merkez en çok R/2
+    v.z = 1; v.ox = 30; v.oy = 0;
+    amZoomClamp(v, 50);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, v.ox);
+    v.z = 2; v.ox = 1000; v.oy = 0;
+    amZoomClamp(v, 50);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 25.0f, v.ox);
+    v.z = NAN; v.ox = INFINITY; v.oy = 1;
+    amZoomClamp(v, 50);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, v.z);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, v.ox);
+}
+
+static void test_zoom_noktada_ve_surukleme() {
+    const float s0 = 150.0f / 50.0f, R = 50, cx = 220, cy = 158;
+    AmZoom v;
+    amZoomReset(v);
+    // Merkezde x2: kaydırma olmaz
+    amZoomAt(v, 2, cx, cy, cx, cy, s0, R);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 2.0f, v.z);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, v.ox);
+    // İmleç altındaki nokta sabit kalır: (cx+60, cy) = 10 km doğu
+    amZoomReset(v);
+    amZoomAt(v, 2, cx + 60, cy, cx, cy, s0, R);
+    float kmUnder = v.ox + 60 / (s0 * v.z);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 20.0f, kmUnder);   // x1'de 60 px = 20 km
+    // Sürükleme: sağa 30 px -> merkez batıya s0*z'ye göre
+    amZoomReset(v);
+    v.z = 4;
+    amZoomPanBy(v, 30, 0, s0, R);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -30.0f / (s0 * 4), v.ox);
+    amZoomPanBy(v, 0, -24, s0, R);                       // yukarı sürükle -> güneye bak
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -24.0f / (s0 * 4), v.oy);
+    // Çok uzağa sürükleme kırpılır
+    amZoomPanBy(v, -100000, 0, s0, R);
+    TEST_ASSERT_FLOAT_WITHIN(1e-2f, R * 0.75f, sqrtf(v.ox * v.ox + v.oy * v.oy));
+    // x16 sınırı, sonra uzaklaşınca merkez yeni sınıra çekilir
+    for (int i = 0; i < 20; i++) amZoomAt(v, 1.5f, cx, cy, cx, cy, s0, R);
+    TEST_ASSERT_EQUAL_FLOAT(AMZ_MAX, v.z);
+    for (int i = 0; i < 20; i++) amZoomAt(v, 1 / 1.5f, cx, cy, cx, cy, s0, R);
+    TEST_ASSERT_EQUAL_FLOAT(AMZ_MIN, v.z);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, v.ox);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, v.oy);
+    // Geçersiz katsayı/ölçek yok sayılır
+    AmZoom w = v;
+    amZoomAt(v, 0, cx, cy, cx, cy, s0, R);
+    amZoomAt(v, NAN, cx, cy, cx, cy, s0, R);
+    amZoomPanBy(v, 10, 10, 0, R);
+    TEST_ASSERT_TRUE(amZoomSame(v, w));
+}
+
+static void test_zoom_gorunume_uygulama() {
+    AmView v;
+    amViewInit(v, 440, 316, 8, 50);
+    const int ring0 = v.ringPx;
+    const float s0 = v.pxPerKm;
+    AmZoom z = {4, 10, -5};
+    amViewApplyZoom(v, z);
+    TEST_ASSERT_EQUAL(ring0 * 4, v.ringPx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, s0 * 4, v.pxPerKm);
+    // Görünüm merkezi (10 km doğu, 5 km güney) tuval ortasına düşer
+    int32_t px, py;
+    amKmToPx(v, 10, -5, px, py);
+    TEST_ASSERT_INT_WITHIN(1, 220, px);
+    TEST_ASSERT_INT_WITHIN(1, 158, py);
+    // İstasyon (0,0) sola-yukarı kayar
+    amKmToPx(v, 0, 0, px, py);
+    TEST_ASSERT_EQUAL(v.cx, px);
+    TEST_ASSERT_TRUE(px < 220 && py < 158);
+    // x1 = değişiklik yok
+    AmView a, b;
+    amViewInit(a, 440, 316, 8, 50);
+    b = a;
+    AmZoom one;
+    amZoomReset(one);
+    amViewApplyZoom(b, one);
+    TEST_ASSERT_EQUAL(a.cx, b.cx);
+    TEST_ASSERT_EQUAL(a.cy, b.cy);
+    TEST_ASSERT_EQUAL(a.ringPx, b.ringPx);
+}
+
+static void test_zoom_kayit() {
+    float b[4];
+    AmZoom v = {3, 5, -7}, o;
+    amZoomToBlob(v, 50, b);
+    TEST_ASSERT_TRUE(amZoomFromBlob(b, 50, o));
+    TEST_ASSERT_TRUE(amZoomSame(v, o));
+    TEST_ASSERT_FALSE(amZoomFromBlob(b, 100, o));          // yarıçap değişti -> sıfırla
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, o.z);
+    float bad1[4] = {50, 17, 0, 0}, bad2[4] = {50, 0.5f, 0, 0}, bad3[4] = {50, 2, NAN, 0}, bad4[4] = {50, INFINITY, 0, 0};
+    TEST_ASSERT_FALSE(amZoomFromBlob(bad1, 50, o));
+    TEST_ASSERT_FALSE(amZoomFromBlob(bad2, 50, o));
+    TEST_ASSERT_FALSE(amZoomFromBlob(bad3, 50, o));
+    TEST_ASSERT_FALSE(amZoomFromBlob(bad4, 50, o));
+    TEST_ASSERT_FALSE(amZoomFromBlob(nullptr, 50, o));
+    float far[4] = {50, 2, 1000, 0};                       // sınır dışı merkez kırpılır
+    TEST_ASSERT_TRUE(amZoomFromBlob(far, 50, o));
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 25.0f, o.ox);
+    // Gecikmeli kayıt: 10 sn hareketsizlik, kayıtlar arası 60 sn
+    TEST_ASSERT_FALSE(amZoomSaveDue(20000, 15000, 0, true, false));
+    TEST_ASSERT_TRUE(amZoomSaveDue(25000, 15000, 0, true, false));
+    TEST_ASSERT_FALSE(amZoomSaveDue(25000, 15000, 0, false, false));
+    TEST_ASSERT_FALSE(amZoomSaveDue(80000, 60000, 30000, true, true));   // son kayıt 50 sn önce
+    TEST_ASSERT_TRUE(amZoomSaveDue(90000, 60000, 30000, true, true));
+    TEST_ASSERT_TRUE(amZoomSaveDue(9000, 0xFFFFF000u, 0xFFFF0000u, true, true));   // millis taşması
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_kiyi_verisi_butunlugu);
@@ -500,6 +618,10 @@ static int runAll() {
     RUN_TEST(test_bozuk_veri);
     RUN_TEST(test_etiket_yerlesimi);
     RUN_TEST(test_solma_ok_zamanlama);
+    RUN_TEST(test_zoom_sinir_ve_kirpma);
+    RUN_TEST(test_zoom_noktada_ve_surukleme);
+    RUN_TEST(test_zoom_gorunume_uygulama);
+    RUN_TEST(test_zoom_kayit);
     return UNITY_END();
 }
 

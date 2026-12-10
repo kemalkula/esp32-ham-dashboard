@@ -165,3 +165,31 @@ int amPlaceLabels(const int16_t *ax, const int16_t *ay, const int16_t *lw, const
 #define AM_REDRAW_AGE_MS   60000u    // veri değişmese de dakikada bir (soluklaşma)
 #define AM_REDRAW_FORCE_MS  2000u    // zorlama (görünüm açıldı, ayar değişti): en az 2 sn arayla
 bool amRedrawDue(uint32_t nowMs, uint32_t lastMs, bool everDrawn, bool dataChanged, bool forced);
+
+// ---- Yakınlaştırma / kaydırma (madde 34) ----
+// Web panelindeki amClamp / amZoomAt / amPanBy ile AYNI kural (×1..×16).
+// ox, oy: görünüm merkezinin istasyona göre konumu (km; doğu, kuzey).
+// s0: ×1'deki px/km (AmView.pxPerKm), R: dış halka km (aprsRad).
+#define AMZ_MIN 1.0f
+#define AMZ_MAX 16.0f
+struct AmZoom { float z, ox, oy; };
+void amZoomReset(AmZoom &v);
+// z [1,16]'ya; merkez, R*(1-1/z) yarıçaplı dairenin içine çekilir
+void amZoomClamp(AmZoom &v, float R);
+// (px,py) noktası sabit kalacak şekilde f kat yakınlaştır (cx,cy: tuval merkezi)
+void amZoomAt(AmZoom &v, float f, float px, float py, float cx, float cy, float s0, float R);
+// Parmak dx,dy piksel sürüklendi (sağa/aşağı pozitif)
+void amZoomPanBy(AmZoom &v, float dx, float dy, float s0, float R);
+// ×1 görünümünü (amViewInit) yakınlaştırılmış görünüme çevirir: merkez,
+// halka yarıçapı ve px/km ölçeklenir. Diğer tüm çizim fonksiyonları değişmez.
+void amViewApplyZoom(AmView &v, const AmZoom &z);
+// NVS kaydı: {R, z, ox, oy}. Bozuk, sonsuz/NaN, başka yarıçapa ait ya da
+// sınır dışı ölçek -> false (çağıran ×1'e döner). Geçerliyse kırpılmış döner.
+bool amZoomFromBlob(const float b[4], float R, AmZoom &out);
+void amZoomToBlob(const AmZoom &v, float R, float b[4]);
+bool amZoomSame(const AmZoom &a, const AmZoom &b);   // kaydı gereksiz kılacak kadar yakın
+// Gecikmeli NVS kaydı: değişiklik var, son değişiklikten 10 sn geçti ve
+// son kayıttan en az 60 sn geçti (ilk kayıtta yalnız 10 sn şartı).
+#define AMZ_SAVE_IDLE_MS 10000u
+#define AMZ_SAVE_GAP_MS  60000u
+bool amZoomSaveDue(uint32_t nowMs, uint32_t lastChangeMs, uint32_t lastSaveMs, bool dirty, bool everSaved);

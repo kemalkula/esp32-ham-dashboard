@@ -36,7 +36,7 @@ t('sozdizimi', () => { new Function(script); });
 const a = script.indexOf('/*SAF-BAS*'), b = script.indexOf('/*SAF-SON*/');
 ok(a >= 0 && b > a, 'SAF blok işaretleri yok');
 const F = new Function(script.slice(a, b) +
-  '\nreturn {b64,pwCheck,clkOnTap,hdrMode,amClamp,amZoomAt,amPanBy,amViewStr,amViewLoad,AMZ_MIN,AMZ_MAX,fieldId,bkName,bkCheck,rstTime};')();
+  '\nreturn {b64,pwCheck,clkOnTap,hdrMode,amClamp,amZoomAt,amPanBy,amViewStr,amViewLoad,AMZ_MIN,AMZ_MAX,fieldId,bkName,bkCheck,rstTime,apcCheck,msgAckTxt,otaPre};')();
 const webCpp = readFileSync(join(root, 'src', 'web.cpp'), 'utf8');
 
 t('sifre_denetimi', () => {
@@ -211,6 +211,50 @@ t('harita_gorunumu_kayit', () => {
 t('yerel_saat_etiketi_local', () => {
   ok(!/[ (']TA[ )']/.test(html), 'sayfada "TA" etiketi kaldı');
   ok(/AOS Local/.test(html) && /Gece kapat \(Local\)/.test(html), 'Local etiketleri yok');
+});
+
+t('aprs_passcode_ve_mesaj', () => {
+  // Madde 32: yalnız biçim denetimi (passcode HESAPLANMAZ)
+  eq(F.apcCheck('0'), ''); eq(F.apcCheck('32767'), ''); eq(F.apcCheck('00012'), '');
+  ok(F.apcCheck('32768') !== '', '32768 reddedilmeli');
+  ok(F.apcCheck('-1') !== '' && F.apcCheck('12a') !== '' && F.apcCheck('123456') !== '' && F.apcCheck('') !== '', 'bozuk girdi');
+  eq(F.msgAckTxt(2), 'gönderildi'); eq(F.msgAckTxt(1), 'gönderilmedi'); eq(F.msgAckTxt(0), '-');
+  eq(F.fieldId('aprsPass'), 's_aprsPass');
+  // Passcode sayfaya hiçbir yerde doldurulmaz; yedek/geri yükleme alanlarında yok
+  ok(!/s_aprsPass'\)\.value=s\./.test(script), 'passcode alanı sunucudan doldurulmamalı');
+  ok(/\$\('s_aprsPass'\)\.value=''/.test(script), 'passcode alanı yüklemede boşaltılmalı');
+  // Sunucu: passcode SET_FIELDS'te (yedek) değil; yanıtta yalnız aprsPassSet
+  const sf = webCpp.slice(webCpp.indexOf('static const SetField SET_FIELDS[]'), webCpp.indexOf('SET_FIELD_COUNT ='));
+  ok(sf.length > 0 && !/aprsPass/.test(sf), 'aprsPass yedek alan tablosunda olmamalı');
+  const pb = webCpp.slice(webCpp.indexOf('static void putBackup'), webCpp.indexOf('static void hBackup'));
+  ok(pb.length > 0 && !/aprsPass/i.test(pb), 'yedekte passcode olmamalı');
+  ok(/"\/api\/aprs\/messages"/.test(webCpp), 'mesaj uç noktası yok');
+  const hm = webCpp.slice(webCpp.indexOf('static void hAprsMsgs'), webCpp.indexOf('static void hNotify'));
+  ok(/checkAuth\(\)/.test(hm), 'mesajlar şifre doluysa yetki istemeli');
+});
+
+t('ota_on_denetim', () => {
+  // Madde 38: istemci ön denetimi (sunucu da lib/otachk ile denetler)
+  const h = new Uint8Array(24); h[0] = 0xE9; h[1] = 6; h[12] = 9; h[13] = 0;
+  eq(F.otaPre(h, 1900000, 0x640000), '');
+  ok(F.otaPre(null, 0, 0x640000).includes('seçin'), 'dosya yok');
+  ok(F.otaPre(h, 1000, 0x640000).includes('küçük'), 'küçük');
+  ok(F.otaPre(h, 0x640001, 0x640000).includes('sığmıyor'), 'büyük');
+  eq(F.otaPre(h, 0x700000, 0), '');                                  // sınır bilinmiyorsa sunucu karar verir
+  const e = Uint8Array.from(h); e[0] = 0x7F;
+  ok(F.otaPre(e, 1900000, 0x640000).includes('0xE9'), 'magic');
+  const c = Uint8Array.from(h); c[12] = 5;
+  ok(F.otaPre(c, 1900000, 0x640000).includes('ESP32-S3'), 'çip');
+  const g = Uint8Array.from(h); g[1] = 0;
+  ok(F.otaPre(g, 1900000, 0x640000) !== '', 'segment');
+  ok(F.otaPre(h.slice(0, 10), 1900000, 0x640000).includes('kısa'), 'kısa başlık');
+  // Yükleme yalnız yetkili akıştan (areq), gövde FormData, Content-Type tarayıcıya bırakılır
+  ok(/areq\('\/api\/ota',\{body:fd,ct:false\}\)/.test(script), 'OTA areq ile gönderilmeli');
+  ok(/if\(opt\.ct!==false\)h\['Content-Type'\]/.test(script), 'areq ct:false desteği yok');
+  // Sunucu: aynı tehlikeli işlem denetimi + yükleme işleyicisi
+  const hd = webCpp.slice(webCpp.indexOf('static void hOtaDone'), webCpp.indexOf('static void otaRestartTick'));
+  ok(/webAuthRequiredForDanger\(\)/.test(hd), 'OTA webAuthRequiredForDanger kullanmalı');
+  ok(/"\/api\/ota", HTTP_POST, hOtaDone, hOtaUpload/.test(webCpp), 'OTA rotası yok');
 });
 
 console.log('-----------------------');

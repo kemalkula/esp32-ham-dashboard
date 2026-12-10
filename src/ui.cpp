@@ -33,6 +33,8 @@
 #include "cat.h"
 #include "reset_log.h"
 #include "webcfg.h"
+#include "ota.h"
+#include "otachk.h"
 #include <lvgl.h>
 #include <WiFi.h>
 #include <time.h>
@@ -1637,6 +1639,14 @@ static char     *s_aprsTxt[APRS_COLS];
 static AprsView *s_aprsView = nullptr;
 static bool      s_aprsByDist = true, s_aprsDirty = true;
 static bool      s_aprsMapMode = false;      // liste / harita (RAM'de; açılışta liste)
+// Madde 32: mesajlar görünümü (liste/harita yerine; "Geri" ile dönülür)
+#define AMSG_TXT_CAP 6144
+static bool      s_aprsMsgMode = false;
+static lv_obj_t *aprsMsgBtnLbl, *aprsViewBtn, *aprsMsgPanel, *aprsMsgHead, *aprsMsgLbl;
+static char     *s_amsgTxt = nullptr;         // PSRAM
+static AmsgItem *s_amsgItems = nullptr;       // PSRAM (AMSG_LIST_N)
+static uint32_t  s_amsgSeen = 0xFFFFFFFF;
+static void updateAprsMsgs();
 static void amShowMode();                    // APRS haritası (aşağıda)
 static void amBuild(lv_obj_t *tab);
 
@@ -1652,6 +1662,13 @@ static void onAprsView(lv_event_t *) {
     s_aprsDirty = true;
 }
 
+static void onAprsMsgs(lv_event_t *) {
+    s_aprsMsgMode = !s_aprsMsgMode;
+    amShowMode();
+    s_amsgSeen = 0xFFFFFFFF;                 // görünür olunca hemen yenile
+    s_aprsDirty = true;
+}
+
 static void buildAprsTab(lv_obj_t *tab) {
     lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
     s_aprsView = (AprsView *)heap_caps_calloc(1, sizeof(AprsView), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1661,8 +1678,13 @@ static void buildAprsTab(lv_obj_t *tab) {
     }
     aprsStatus = mkLabel(tab, &font_tr_16, COL_DIM, "");
     lv_label_set_long_mode(aprsStatus, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(aprsStatus, 516);
+    lv_obj_set_width(aprsStatus, 386);
+    lv_obj_t *mb = mkBtn(tab, 396, -4, 120, 28, "", onAprsMsgs, lv_color_hex(0x00695C));
+    aprsMsgBtnLbl = lv_obj_get_child(mb, 0);
+    lv_obj_set_style_text_font(aprsMsgBtnLbl, &font_tr_16, 0);
+    lv_label_set_text(aprsMsgBtnLbl, "Mesajlar");
     lv_obj_t *vb = mkBtn(tab, 526, -4, 120, 28, "", onAprsView, lv_color_hex(0x1565C0));
+    aprsViewBtn = vb;
     aprsViewLbl = lv_obj_get_child(vb, 0);
     lv_obj_set_style_text_font(aprsViewLbl, &font_tr_16, 0);
     lv_label_set_text(aprsViewLbl, "Harita");
@@ -1692,7 +1714,55 @@ static void buildAprsTab(lv_obj_t *tab) {
         x += APRS_COLW[c];
     }
     lv_label_set_recolor(aprsCol[0], true);
+    // Mesajlar paneli (madde 32): başta gizli; metin PSRAM'de, recolor KAPALI
+    s_amsgTxt = (char *)heap_caps_calloc(1, AMSG_TXT_CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_amsgItems = (AmsgItem *)heap_caps_calloc(AMSG_LIST_N, sizeof(AmsgItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    aprsMsgPanel = mkPanel(tab, 0, 30, 776, 316);
+    lv_obj_set_style_pad_all(aprsMsgPanel, 8, 0);
+    lv_obj_add_flag(aprsMsgPanel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(aprsMsgPanel, LV_DIR_VER);
+    aprsMsgHead = mkLabel(aprsMsgPanel, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(aprsMsgHead, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(aprsMsgHead, 750);
+    aprsMsgLbl = mkLabel(aprsMsgPanel, &font_tr_20, COL_TEXT, "");
+    lv_label_set_long_mode(aprsMsgLbl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(aprsMsgLbl, 750);
+    lv_obj_set_pos(aprsMsgLbl, 0, 44);
+    lv_obj_add_flag(aprsMsgPanel, LV_OBJ_FLAG_HIDDEN);
     amBuild(tab);                            // harita görünümünün sağ paneli (başta gizli)
+}
+
+// Mesaj listesi (madde 32): en yeni üstte. Metin lib/aprsmsg'de süzüldü
+// (font dışı -> '?'); etikette recolor kapalı olduğundan '#' güvenli.
+static void updateAprsMsgs() {
+    if (!s_amsgTxt || !s_amsgItems) { lv_label_set_text(aprsMsgHead, "Mesajlar: PSRAM ayrılamadı"); return; }
+    s_amsgSeen = g_aprsMsgVersion;
+    Settings s = settingsGet();
+    int ver;
+    uint32_t acks;
+    aprsLinkInfo(&ver, &acks);
+    char head[200];
+    snprintf(head, sizeof(head), "Çağrınıza (%s, tüm SSID'ler) gelen APRS mesajları · %s · %u ack", s.callsign,
+             !s.aprsOn ? "APRS-IS kapalı" : amsgModeText(aprsPassGet() >= 0, ver), (unsigned)acks);
+    lv_label_set_text(aprsMsgHead, head);
+    int n = aprsCopyMsgs(s_amsgItems, AMSG_LIST_N);
+    size_t k = 0;
+    s_amsgTxt[0] = 0;
+    for (int i = 0; i < n && k < AMSG_TXT_CAP - 1; i++) {
+        const AmsgItem &m = s_amsgItems[i];
+        char ts[24];
+        if (m.t > 0) {
+            time_t tt = (time_t)m.t;
+            struct tm l;
+            localtime_r(&tt, &l);
+            snprintf(ts, sizeof(ts), "%02d.%02d %02d:%02d", l.tm_mday, l.tm_mon + 1, l.tm_hour, l.tm_min);
+        } else strlcpy(ts, "saat yok", sizeof(ts));
+        const char *ack = !m.msgno[0] ? "" : m.ack == AMSG_ACK_SENT ? " · ack gönderildi" : " · ack gönderilmedi";
+        k += snprintf(s_amsgTxt + k, AMSG_TXT_CAP - k, "%s%s  %s > %s%s\n    %s", i ? "\n" : "", ts, m.from, m.to, ack, m.text);
+        if (k >= AMSG_TXT_CAP) k = AMSG_TXT_CAP - 1;
+    }
+    if (!n) strlcpy(s_amsgTxt, "Henüz mesaj yok. Kart kapalıyken gelen mesajlar görünmez.", AMSG_TXT_CAP);
+    lv_label_set_text_static(aprsMsgLbl, s_amsgTxt);
 }
 
 static void updateAprsTab() {
@@ -1738,9 +1808,9 @@ static void updateAprsTab() {
     if (s.aprsAl) snprintf(al, sizeof(al), "%u km", (unsigned)s.aprsAl);
     else strlcpy(al, "kapalı", sizeof(al));
     if (!s.aprsOn) snprintf(st, sizeof(st), "APRS-IS kapalı");
-    else snprintf(st, sizeof(st), "%s%s%s · filtre %u km · %d istasyon · alarm %s%s%s",
+    else snprintf(st, sizeof(st), "%s%s%s · %u km · %d ist. · alarm %s%s%s%s",
                   AIS_STATE_TXT[v.state < 6 ? v.state : 5], v.server[0] ? " · " : "", v.server, (unsigned)s.aprsRad, n,
-                  al, v.err[0] ? " · " : "", v.err);
+                  al, v.passSet ? (v.verified == 1 ? " · ack açık" : "") : " · yalnız dinleme", v.err[0] ? " · " : "", v.err);
     if (strcmp(lv_label_get_text(aprsStatus), st) != 0) lv_label_set_text(aprsStatus, st);
     s_aprsDirty = false;
 }
@@ -1751,12 +1821,14 @@ static void aprsTick(time_t now) {
     static time_t   minSeen = 0;
     if (lv_tabview_get_tab_act(s_tabview) != TAB_APRS) { s_aprsDirty = true; return; }
     if (g_aprsVersion != verSeen || g_settingsVersion != setSeen || now / 60 != minSeen) s_aprsDirty = true;
+    if (s_aprsMsgMode && g_aprsMsgVersion != s_amsgSeen) s_aprsDirty = true;
     if (!s_aprsDirty || (lastMs && lv_tick_elaps(lastMs) < 2000)) return;
     verSeen = g_aprsVersion;
     setSeen = g_settingsVersion;
     minSeen = now / 60;
     lastMs = lv_tick_get();
     updateAprsTab();
+    if (s_aprsMsgMode) updateAprsMsgs();
 }
 
 // ---------------------------------------------------------------------
@@ -1804,6 +1876,14 @@ static AmCover  s_amCover = AM_COVER_NONE;
 static uint32_t s_amLastMs = 0, s_amVerSeen = 0xFFFFFFFF, s_amSetSeen = 0xFFFFFFFF;
 static bool     s_amEver = false, s_amForce = true, s_amAllocFail = false;
 static time_t   s_amDrawnAt = 0;
+// Madde 34: yakınlaştırma / kaydırma. Görünüm RAM'de; NVS'e yalnız değişince,
+// 10 sn hareketsizlikten sonra, en sık 60 sn'de bir ve YALNIZ bu (LVGL) görevden.
+static AmZoom   s_amZoom = {1.0f, 0.0f, 0.0f}, s_amZoomSaved = {1.0f, 0.0f, 0.0f};
+static float    s_amZoomR = 0;               // görünümün ait olduğu filtre yarıçapı (km)
+static bool     s_amZoomLoaded = false, s_amZoomDirty = false, s_amZoomSavedEver = false, s_amNow = false;
+static uint32_t s_amZoomChgMs = 0, s_amZoomSaveMs = 0;
+static lv_obj_t *amBox, *amZoomLbl, *amZoomCtl[4];
+static int32_t  s_amDragX = 0, s_amDragY = 0;  // sürüklerken tuvalin geçici kayması (px)
 
 static uint16_t c565(uint32_t rgb) { return amRgb565(rgb); }
 #define AMC_OUT    c565(0x161C24)            // halka dışı (panel rengi)
@@ -1814,8 +1894,74 @@ static uint16_t c565(uint32_t rgb) { return amRgb565(rgb); }
 #define AMC_ALARM  c565(0xC99A06)
 #define AMC_CROSS  c565(0xFF1744)
 
+static void amZoomUi();
+static void amZoomChanged();
+
+// ×1 görünümün px/km değeri (yakınlaştırma matematiği bunu temel alır)
+static float amBaseS0(float R) {
+    AmView b;
+    amViewInit(b, AM_W, AM_H, AM_MARGIN, R);
+    return b.pxPerKm;
+}
+
+static void onAmZoomBtn(lv_event_t *e) {
+    int k = (int)(intptr_t)lv_event_get_user_data(e);       // -1 uzaklaş, +1 yakınlaş, 0 sıfırla
+    float R = (float)settingsGet().aprsRad;
+    if (k == 0) amZoomReset(s_amZoom);
+    else amZoomAt(s_amZoom, k > 0 ? 1.5f : 1.0f / 1.5f, AM_W / 2.0f, AM_H / 2.0f, AM_W / 2.0f, AM_H / 2.0f,
+                  amBaseS0(R), R);
+    amZoomChanged();
+}
+
+// Parmakla sürükleme: basılıyken tuval kutu içinde kayar (anında görsel geri
+// bildirim), bırakınca görünüm kaydırılır ve harita yeniden çizilir.
+static void onAmDrag(lv_event_t *e) {
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_PRESSED) { s_amDragX = s_amDragY = 0; return; }
+    if (code == LV_EVENT_PRESSING) {
+        if (s_amZoom.z <= 1.0f) return;                    // ×1'de kaydırma yok
+        lv_point_t v;
+        lv_indev_get_vect(lv_indev_get_act(), &v);
+        if (!v.x && !v.y) return;
+        s_amDragX += v.x;
+        s_amDragY += v.y;
+        if (amCanvas) lv_obj_set_pos(amCanvas, (lv_coord_t)s_amDragX, (lv_coord_t)s_amDragY);
+        return;
+    }
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (!s_amDragX && !s_amDragY) return;
+        float R = (float)settingsGet().aprsRad;
+        amZoomPanBy(s_amZoom, (float)s_amDragX, (float)s_amDragY, amBaseS0(R), R);
+        s_amDragX = s_amDragY = 0;
+        amZoomChanged();
+    }
+}
+
 static void amBuild(lv_obj_t *tab) {
     s_aprsTabObj = tab;
+    // Tuvalin kabı: kaydırırken tuval bunun içinde kayar (taşan kısım kırpılır)
+    amBox = lv_obj_create(tab);
+    lv_obj_remove_style_all(amBox);
+    lv_obj_set_pos(amBox, AM_X, AM_Y);
+    lv_obj_set_size(amBox, AM_W, AM_H);
+    lv_obj_set_style_bg_color(amBox, lv_color_hex(0x161C24), 0);
+    lv_obj_set_style_bg_opa(amBox, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(amBox, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(amBox, LV_OBJ_FLAG_HIDDEN);
+    static const char *zt[3] = {LV_SYMBOL_MINUS, LV_SYMBOL_PLUS, "x1"};
+    static const int zk[3] = {-1, 1, 0};
+    static const lv_coord_t zx[3] = {6, 110, 164};
+    for (int i = 0; i < 3; i++) {
+        amZoomCtl[i] = mkBtn(tab, AM_X + zx[i], AM_Y + 6, i == 2 ? 56 : 48, 40, zt[i], onAmZoomBtn, lv_color_hex(0x37474F),
+                             (void *)(intptr_t)zk[i]);
+        lv_obj_add_flag(amZoomCtl[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    amZoomLbl = mkLabel(tab, &font_tr_20, COL_TEXT, "x1");
+    lv_obj_set_style_bg_color(amZoomLbl, lv_color_hex(0x161C24), 0);
+    lv_obj_set_style_bg_opa(amZoomLbl, LV_OPA_70, 0);
+    lv_obj_set_pos(amZoomLbl, AM_X + 58, AM_Y + 14);
+    amZoomCtl[3] = amZoomLbl;
+    lv_obj_add_flag(amZoomLbl, LV_OBJ_FLAG_HIDDEN);
     amPanel = mkPanel(tab, 448, AM_Y, 328, AM_H);
     lv_obj_set_style_pad_all(amPanel, 8, 0);
     amLegend = mkLabel(amPanel, &font_tr_16, COL_TEXT, "");
@@ -1844,9 +1990,14 @@ static bool amEnsureCanvas() {
     }
     const uint16_t bg = AMC_OUT;
     for (size_t i = 0; i < (size_t)AM_W * AM_H; i++) s_amBuf[i] = bg;
-    amCanvas = lv_canvas_create(s_aprsTabObj);
+    amCanvas = lv_canvas_create(amBox);
     lv_canvas_set_buffer(amCanvas, s_amBuf, AM_W, AM_H, LV_IMG_CF_TRUE_COLOR);
-    lv_obj_set_pos(amCanvas, AM_X, AM_Y);
+    lv_obj_set_pos(amCanvas, 0, 0);
+    // Madde 34: parmakla sürükleme. Sekme/üst nesneye kaydırma zinciri ve jest
+    // aktarımı kapalı; parmak tuvalden çıksa da sürükleme sürer (PRESS_LOCK).
+    lv_obj_add_flag(amCanvas, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_clear_flag(amCanvas, LV_OBJ_FLAG_SCROLL_CHAIN | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(amCanvas, onAmDrag, LV_EVENT_ALL, nullptr);
     Serial.printf("[UI] APRS haritasi: tuval %dx%d, %u B PSRAM\n", AM_W, AM_H, (unsigned)(AM_W * AM_H * 2 + sizeof(AmWork)));
     return true;
 }
@@ -1858,17 +2009,23 @@ static void showObj(lv_obj_t *o, bool on) {
 }
 
 static void amShowMode() {
-    bool map = s_aprsMapMode;
-    lv_label_set_text(aprsViewLbl, map ? "Liste" : "Harita");
-    showObj(aprsList, !map);
-    showObj(aprsSortBtn, !map);
-    for (int c = 0; c < APRS_COLS; c++) showObj(aprsHead[c], !map);
+    bool msg = s_aprsMsgMode;
+    bool map = s_aprsMapMode && !msg;
+    lv_label_set_text(aprsViewLbl, s_aprsMapMode ? "Liste" : "Harita");
+    lv_label_set_text(aprsMsgBtnLbl, msg ? "Geri" : "Mesajlar");
+    showObj(aprsViewBtn, !msg);
+    showObj(aprsMsgPanel, msg);
+    showObj(aprsList, !map && !msg);
+    showObj(aprsSortBtn, !map && !msg);
+    for (int c = 0; c < APRS_COLS; c++) showObj(aprsHead[c], !map && !msg);
     showObj(amPanel, map);
     if (map) {
         if (!amEnsureCanvas()) lv_label_set_text(amLegend, "APRS haritası: PSRAM ayrılamadı");
         s_amForce = true;
     }
-    showObj(amCanvas, map);
+    showObj(amBox, map && amCanvas);
+    for (int i = 0; i < 4; i++) showObj(amZoomCtl[i], map && amCanvas);
+    if (map) amZoomUi();
 }
 
 static void amPutText(int x, int y, lv_color_t col, const char *txt) {
@@ -1881,9 +2038,65 @@ static void amPutText(int x, int y, lv_color_t col, const char *txt) {
 
 static lv_color_t c565ToLv(uint16_t c) { lv_color_t l; l.full = c; return l; }
 
+// Madde 34: yarıçap değişince (ya da ilk açılışta NVS'ten okununca geçersizse) ×1
+static void amZoomSync(float R) {
+    if (s_amZoomLoaded && R == s_amZoomR) return;
+    if (!s_amZoomLoaded) {
+        s_amZoomLoaded = true;
+        float b[4];
+        if (amViewLoadNvs(b) && amZoomFromBlob(b, R, s_amZoom)) {
+            s_amZoomSaved = s_amZoom;
+            s_amZoomSavedEver = true;
+        } else amZoomReset(s_amZoom);
+    } else {
+        amZoomReset(s_amZoom);                   // filtre yarıçapı değişti: sıfırla
+        s_amZoomDirty = true;                    // eski yarıçaplı kayıt da güncellensin
+        s_amZoomChgMs = lv_tick_get();
+    }
+    s_amZoomR = R;
+}
+
+static void amZoomUi() {
+    if (!amZoomLbl) return;
+    amZoomSync((float)settingsGet().aprsRad);    // ilk gösterimde NVS'ten / yarıçap değiştiyse x1
+    char b[16];
+    snprintf(b, sizeof(b), "x%.1f", (double)s_amZoom.z);
+    char *dot = strstr(b, ".0");
+    if (dot && !dot[2]) *dot = 0;                // "x2.0" -> "x2"
+    lv_label_set_text(amZoomLbl, b);
+}
+
+static void amZoomChanged() {
+    amZoomUi();
+    s_amZoomDirty = !s_amZoomSavedEver || !amZoomSame(s_amZoom, s_amZoomSaved);
+    s_amZoomChgMs = lv_tick_get();
+    s_amStage = AMS_IDLE;                        // yarım çizimi bırak, hemen yeniden başla
+    s_amForce = true;
+    s_amNow = true;
+}
+
+// Her uiTick'te (sekme açık olmasa da): gecikmeli NVS kaydı, yalnız LVGL görevinde
+static void amZoomSaveTick() {
+    if (!s_amZoomDirty) return;
+    uint32_t now = lv_tick_get();
+    if (!amZoomSaveDue(now, s_amZoomChgMs, s_amZoomSaveMs, s_amZoomDirty, s_amZoomSavedEver)) return;
+    float b[4];
+    amZoomToBlob(s_amZoom, s_amZoomR, b);
+    amViewSaveNvs(b);
+    s_amZoomSaved = s_amZoom;
+    s_amZoomSavedEver = true;
+    s_amZoomSaveMs = now;
+    s_amZoomDirty = false;
+    Serial.printf("[UI] APRS harita gorunumu kaydedildi (x%.2f)\n", (double)s_amZoom.z);
+}
+
 static void amPrepare() {
     Settings s = settingsGet();
+    amZoomSync((float)s.aprsRad);
+    amZoomUi();
     amViewInit(s_amView, AM_W, AM_H, AM_MARGIN, (float)s.aprsRad);
+    amViewApplyZoom(s_amView, s_amZoom);
+    if (amCanvas) lv_obj_set_pos(amCanvas, 0, 0);   // sürükleme kayması geri alınır
     amProjInit(s_amProj, s_myLat, s_myLon);
     s_amSurf.px = s_amBuf;
     s_amSurf.w = AM_W;
@@ -1934,7 +2147,8 @@ static void amOverlay() {
         int32_t px, py;
         amKmToPx(v, x, y, px, py);
         int32_t ex = px - v.cx, ey = py - v.cy;
-        if (!amInCanvas(v, px, py) || ex * ex + ey * ey > (int32_t)(v.ringPx + 4) * (v.ringPx + 4)) { outside++; continue; }
+        const int64_t rr = (int64_t)(v.ringPx + 4) * (v.ringPx + 4);
+        if (!amInCanvas(v, px, py) || (int64_t)ex * ex + (int64_t)ey * ey > rr) { outside++; continue; }
         uint32_t base = a.inside ? 0xFFC107 : a.moving ? 0x4FC3F7 : 0xE6EDF3;
         uint16_t col = amBlend565(c565(base), AMC_IN, amAgeFade(now - a.lastHeard, maxAge));
         if (amHasArrow(a.course, a.speedKmh, a.moving)) {
@@ -1962,10 +2176,12 @@ static void amOverlay() {
     for (int i = 0; i < nr; i++) {
         int rp = (int)lroundf(rings[i] * v.pxPerKm);
         if (rp < 18) continue;
+        int lx = v.cx + (int)(rp * 0.7071f) + 2, ly = v.cy - (int)(rp * 0.7071f) - lineH;
+        if (lx < -40 || lx >= AM_W || ly < -lineH || ly >= AM_H) continue;     // yakınlaştırınca tuval dışı
         amFmtKm(rings[i], b, sizeof(b));
         amPutText(v.cx + (int)(rp * 0.7071f) + 2, v.cy - (int)(rp * 0.7071f) - lineH, COL_DIM, b);
     }
-    amPutText(v.cx + 4, v.cy - v.ringPx + 1, COL_DIM, "K");
+    if (v.cy - v.ringPx + 1 >= 0 && v.cx + 4 < AM_W && v.cx + 4 >= 0) amPutText(v.cx + 4, v.cy - v.ringPx + 1, COL_DIM, "K");
     int placed = amPlaceLabels(w.ax, w.ay, w.lw, w.lh, n, AM_W, AM_H, AM_DOT_R, w.box, w.placed);
     for (int i = 0; i < n; i++) {
         if (!w.placed[i]) continue;
@@ -2002,7 +2218,8 @@ static void amOverlay() {
         L += snprintf(w.legend + L, sizeof(w.legend) - L, "\n  %s  %.1f km %s", call, (double)a.km, spCompass8(a.brg));
     }
     if (L > 0 && L < (int)sizeof(w.legend))
-        snprintf(w.legend + L, sizeof(w.legend) - L, "\nÇizim %02d:%02d:%02d UTC · %d etiket", u.tm_hour, u.tm_min, u.tm_sec, placed);
+        snprintf(w.legend + L, sizeof(w.legend) - L, "\nÇizim %02d:%02d:%02d UTC · %d etiket\nYakınlık x%.1f%s", u.tm_hour, u.tm_min,
+                 u.tm_sec, placed, (double)s_amZoom.z, s_amZoom.z > 1.0f ? " · sürükleyerek kaydır" : " · + ile yakınlaş");
     lv_label_set_text(amLegend, w.legend);
     lv_label_set_text(amWarn, s_amCover == AM_COVER_NONE    ? "Bu bölge için kıyı verisi yok"
                               : s_amCover == AM_COVER_PARTIAL ? "Kıyı verisi kısmi: harita veri bölgesinin dışına taşıyor"
@@ -2012,13 +2229,15 @@ static void amOverlay() {
 
 // uiTick'ten (250 ms): bir dilim
 static void amTick() {
-    if (!s_aprsMapMode || !amCanvas || !s_amWork) return;
+    if (!s_aprsMapMode || s_aprsMsgMode || !amCanvas || !s_amWork) return;
     if (lv_scr_act() != s_main || s_scrOffGm || lv_tabview_get_tab_act(s_tabview) != TAB_APRS) return;
     if (g_settingsVersion != s_amSetSeen) { s_amSetSeen = g_settingsVersion; s_amForce = true; }
     if (s_amStage == AMS_IDLE) {
         uint32_t nowMs = lv_tick_get();
         bool data = g_aprsVersion != s_amVerSeen;
-        if (!amRedrawDue(nowMs, s_amLastMs, s_amEver, data, s_amForce)) return;
+        if (!s_amNow && !amRedrawDue(nowMs, s_amLastMs, s_amEver, data, s_amForce)) return;
+        if (s_amDragX || s_amDragY) return;      // parmak hâlâ sürüklüyor
+        s_amNow = false;
         s_amVerSeen = g_aprsVersion;
         s_amForce = false;
         s_amLastMs = nowMs;
@@ -2685,6 +2904,50 @@ static void setChecked(lv_obj_t *o, bool on) {
 
 // ---- APRS-IS ----
 static lv_obj_t *aprsSwitch, *aprsSl[4], *aprsSlVal[4], *aprsMovCb, *aprsXsCb;
+static lv_obj_t *taAprsPass, *aprsPassInfo;
+
+// Madde 32: passcode kullanıcı tarafından girilir (kod HESAPLAMAZ). Kutu
+// hiçbir zaman kayıtlı değerle doldurulmaz; NVS'e yazım LVGL görevinde.
+static uint32_t s_apMsgMs = 0;               // setMsg iletisi 4 sn görünür kalsın
+
+static void aprsPassMsg(bool ok, const char *t) {
+    setMsg(aprsPassInfo, ok, t);
+    s_apMsgMs = lv_tick_get();
+}
+
+// updateSettings'ten (sn'de bir): durum değiştiyse yaz
+static void aprsPassShow() {
+    if (s_apMsgMs && lv_tick_elaps(s_apMsgMs) < 4000) return;
+    s_apMsgMs = 0;
+    bool set = aprsPassGet() >= 0;
+    int ver;
+    aprsLinkInfo(&ver, nullptr);
+    char b[160];
+    snprintf(b, sizeof(b), "Passcode %s\n%s", set ? "kayıtlı (gösterilmez)" : "girilmemiş",
+             amsgModeText(set, ver));
+    if (strcmp(lv_label_get_text(aprsPassInfo), b) != 0) {
+        lv_obj_set_style_text_color(aprsPassInfo, COL_DIM, 0);
+        lv_label_set_text(aprsPassInfo, b);
+    }
+}
+
+static void onAprsPassSave(lv_event_t *) {
+    kbHide();
+    int v;
+    const char *t = lv_textarea_get_text(taAprsPass);
+    if (!amsgPassValid(t, &v)) { aprsPassMsg(false, "Passcode 0-32767 arası sayı olmalı"); return; }
+    aprsPassSet(v);
+    lv_textarea_set_text(taAprsPass, "");
+    aprsPassMsg(true, "Passcode kaydedildi; APRS-IS yeniden bağlanıyor");
+}
+
+static void onAprsPassClear(lv_event_t *) {
+    kbHide();
+    lv_textarea_set_text(taAprsPass, "");
+    if (aprsPassGet() < 0) { aprsPassMsg(false, "Passcode zaten yok (yalnız dinleme)"); return; }
+    aprsPassSet(-1);
+    aprsPassMsg(true, "Passcode silindi: yalnız dinleme, ack gönderilmez");
+}
 
 static void aprsShowVal(int i, int v) {
     if (i == 1 && v == 0) lv_label_set_text(aprsSlVal[i], "Kapalı");
@@ -2818,12 +3081,12 @@ static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
     y += 150 + SET_GAP;
 
     // --- APRS-IS (yalnız dinleme) ---
-    p = mkSection(tab, y, 270, "APRS-IS (yalnız dinleme)");
+    p = mkSection(tab, y, 340, "APRS-IS (dinleme; passcode varsa yalnız mesaj ack'i)");
     aprsSwitch = lv_switch_create(p);
     lv_obj_set_pos(aprsSwitch, 0, 32);
     lv_obj_set_size(aprsSwitch, 80, 40);
     lv_obj_add_event_cb(aprsSwitch, onAprsSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    l = mkLabel(p, &font_tr_16, COL_DIM, APRSIS_HOST ":14580, pass -1 (doğrulanmamış giriş).\nPaket GÖNDERİLMEZ; izleme listesi web panelinde.");
+    l = mkLabel(p, &font_tr_16, COL_DIM, APRSIS_HOST ":14580. Passcode yoksa pass -1 (yalnız dinleme).\nKonum/mesaj GÖNDERİLMEZ; yalnız gelen mesaja ack. İzleme listesi web'de.");
     lv_obj_set_pos(l, 92, 32);
     static const char *names[4] = {"Filtre yarıçapı:", "Yaklaşma alarmı:", "Tekrar alarm:", "Listeden düşme:"};
     static const int lo[4] = {APRS_RAD_MIN, 0, APRS_CD_MIN, APRS_AGE_MIN}, hi[4] = {APRS_RAD_MAX, APRS_AL_MAX, APRS_CD_MAX, APRS_AGE_MAX};
@@ -2836,7 +3099,17 @@ static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
     }
     aprsMovCb = mkCheck(p, 0, 224, "Alarm yalnız hareket edenler", onAprsCheck, nullptr);
     aprsXsCb  = mkCheck(p, 330, 224, "Kendi çağrımı hariç tut", onAprsCheck, nullptr);
-    y += 270 + SET_GAP;
+    taAprsPass = mkTa(p, 0, 268, 140, nullptr, 5, LV_KEYBOARD_MODE_NUMBER);
+    lv_textarea_set_placeholder_text(taAprsPass, "passcode");
+    lv_textarea_set_accepted_chars(taAprsPass, "0123456789");
+    lv_textarea_set_password_mode(taAprsPass, true);
+    mkBtn(p, 150, 268, 130, 44, LV_SYMBOL_SAVE "  Kaydet", onAprsPassSave, lv_color_hex(0x37474F));
+    mkBtn(p, 290, 268, 90, 44, "Sil", onAprsPassClear, lv_color_hex(0x6D4C41));
+    aprsPassInfo = mkLabel(p, &font_tr_16, COL_DIM, "");
+    lv_label_set_long_mode(aprsPassInfo, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(aprsPassInfo, 360);
+    lv_obj_set_pos(aprsPassInfo, 392, 266);
+    y += 340 + SET_GAP;
 
     // --- Bildirimler ---
     p = mkSection(tab, y, 150, "Bildirimler (uydu hatırlatması, APRS alarmı)");
@@ -3121,6 +3394,7 @@ static void buildSettingsTab(lv_obj_t *tab) {
 
 static void updateSettings() {
     Settings s = settingsGet();
+    aprsPassShow();                      // madde 32: passcode/doğrulama durumu
     char ipBuf[16];
     getIpStr(ipBuf, sizeof(ipBuf));
 
@@ -3249,6 +3523,58 @@ static void nfTick() {
 // ---------------------------------------------------------------------
 //  Periyodik güncelleme (LVGL görevinde çalışır)
 // ---------------------------------------------------------------------
+// ---------------------------------------------------------------------
+//  Madde 38: Wi-Fi ile güncelleme ilerlemesi. Web görevi yalnız g_otaState /
+//  g_otaPct yazar; bu pencere (lv_layer_top) YALNIZ burada, LVGL görevinde
+//  ve g_lvglMutex altında (uiTick lv_timer'dır) güncellenir.
+// ---------------------------------------------------------------------
+static lv_obj_t *s_otaBox, *s_otaBar, *s_otaLbl;
+
+static void otaUiTick() {
+    static uint8_t lastSt = OTAS_IDLE, lastPct = 0xFF;
+    static uint32_t endMs = 0;
+    uint8_t st = g_otaState, pct = g_otaPct;
+    if (st == lastSt && pct == lastPct) {
+        if (st == OTAS_FAIL && endMs && lv_tick_elaps(endMs) > 8000 && s_otaBox) {
+            lv_obj_add_flag(s_otaBox, LV_OBJ_FLAG_HIDDEN);   // hata iletisi 8 sn sonra kapanır
+            endMs = 0;
+        }
+        return;
+    }
+    if (st == OTAS_IDLE) { lastSt = st; lastPct = pct; return; }
+    if (!s_otaBox) {
+        s_otaBox = lv_obj_create(lv_layer_top());
+        lv_obj_set_size(s_otaBox, 560, 180);
+        lv_obj_center(s_otaBox);
+        lv_obj_set_style_bg_color(s_otaBox, lv_color_hex(0x1E2A36), 0);
+        lv_obj_set_style_border_color(s_otaBox, lv_color_hex(0x1565C0), 0);
+        lv_obj_set_style_border_width(s_otaBox, 2, 0);
+        lv_obj_clear_flag(s_otaBox, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *t = mkLabel(s_otaBox, &font_tr_20, COL_TEXT, LV_SYMBOL_DOWNLOAD "  Yazılım güncelleniyor");
+        lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 0);
+        s_otaBar = lv_bar_create(s_otaBox);
+        lv_obj_set_size(s_otaBar, 500, 26);
+        lv_obj_align(s_otaBar, LV_ALIGN_TOP_MID, 0, 50);
+        lv_bar_set_range(s_otaBar, 0, 100);
+        s_otaLbl = mkLabel(s_otaBox, &font_tr_20, COL_DIM, "");
+        lv_label_set_long_mode(s_otaLbl, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(s_otaLbl, 520);
+        lv_obj_align(s_otaLbl, LV_ALIGN_TOP_MID, 0, 90);
+    }
+    if (lastSt != OTAS_RUN && st == OTAS_RUN) g_screenWakeRequest = true;   // ekran kapalıysa aç
+    lastSt = st;
+    lastPct = pct;
+    lv_obj_clear_flag(s_otaBox, LV_OBJ_FLAG_HIDDEN);
+    lv_bar_set_value(s_otaBar, pct, LV_ANIM_OFF);
+    char b[120];
+    if (st == OTAS_RUN) snprintf(b, sizeof(b), "%%%u · Wi-Fi'dan yükleniyor, kartı kapatmayın", (unsigned)pct);
+    else if (st == OTAS_DONE) snprintf(b, sizeof(b), "Tamamlandı ve doğrulandı · yeniden başlatılıyor");
+    else snprintf(b, sizeof(b), "Güncelleme başarısız: %s\nEski sürüm çalışmaya devam ediyor.", otaErrText(g_otaErr));
+    lv_obj_set_style_text_color(s_otaLbl, st == OTAS_FAIL ? COL_POOR : COL_DIM, 0);
+    lv_label_set_text(s_otaLbl, b);
+    endMs = st == OTAS_FAIL ? lv_tick_get() : 0;
+}
+
 static void uiTick(lv_timer_t *) {
     static time_t lastSec = 0;
     static uint32_t lastSolarVer = 0xFFFFFFFF;
@@ -3296,10 +3622,14 @@ static void uiTick(lv_timer_t *) {
         rebuildWifiList();
     }
     pollSpots();
-    gmTick();                            // gray line haritası (parça parça)
+    otaUiTick();                         // madde 38: güncelleme penceresi
+    otaMarkValidIfReady();               // madde 38: ekran + Wi-Fi ayakta -> yeni sürüm "sağlam"
+    const bool otaRun = g_otaState == OTAS_RUN;   // güncelleme sürerken ağır çizimler bekler
+    if (!otaRun) gmTick();               // gray line haritası (parça parça)
     satTick(now);                        // UYDU sekmesi (açıkken)
     aprsTick(now);                       // APRS sekmesi (açıkken)
-    amTick();                            // APRS haritası (harita görünümünde, dilimli)
+    if (!otaRun) amTick();               // APRS haritası (harita görünümünde, dilimli)
+    amZoomSaveTick();                    // madde 34: görünümün gecikmeli NVS kaydı
     catTick();                           // CAT: DX satırı (telsiz frekansı/mod + segment)
     nfTick();                            // bildirim şeridi
 }

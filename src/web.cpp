@@ -38,6 +38,8 @@
 #include "net.h"
 #include "webcfg.h"
 #include "reset_log.h"
+#include "ota.h"
+#include "otachk.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -588,6 +590,7 @@ static void putSettings(JsonW &w, const Settings &s) {
     jwKBool(w, "aprsMov", s.aprsMov);
     jwKBool(w, "aprsXs", s.aprsXs);
     jwKStr(w, "aprsWl", s.aprsWl);
+    jwKBool(w, "aprsPassSet", aprsPassGet() >= 0);   // madde 32: passcode ASLA geri okunmaz
     jwKBool(w, "nfQOn", s.nfQOn);
     snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.nfQS / 60), (unsigned)(s.nfQS % 60));
     jwKStr(w, "nfQS", hm);
@@ -625,6 +628,9 @@ static void hSettingsGet() {
     jwObjOpen(w);
     putSettings(w, s);
     jwKBool(w, "authOn", wcAuthRequired(s.webPass));
+    jwKStr(w, "otaPart", otaRunningLabel());          // madde 38
+    jwKStr(w, "otaState", otaRunningStateText());
+    jwKInt(w, "otaMax", (long)otaPartSize());
     // Son 5 açılış (madde 37): en yeni ilk; t = 0 -> "saat yok"
     RrLog rl;
     resetLogCopy(rl);
@@ -825,6 +831,11 @@ static void sendFieldErr(const SetField &f, const char *msg) {
     sendJson(w, 400);
 }
 
+// Madde 32: APRS-IS passcode. Settings/SET_FIELDS DIŞINDA: yedeğe girmez,
+// geri yüklemede okunmaz, hiçbir yanıtta değeri dönmez (yalnız aprsPassSet).
+// aprsPass = 0..32767 -> kaydet; aprsPassClear = 1 -> sil.
+static const SetField PASS_FIELD = {"aprsPass", "APRS-IS passcode", false, false};
+
 static void hSettingsPost() {
     if (!checkAuth()) return;
     Settings s = settingsGet();
@@ -833,6 +844,20 @@ static void hSettingsPost() {
         if (!s_srv->hasArg(f.key)) continue;
         const char *e = applyField(s, f, s_srv->arg(f.key));
         if (e) { sendFieldErr(f, e); return; }       // hiçbir şey kaydedilmez
+    }
+    int newPass = -2;                                // -2: değişmez
+    String pv = argStr("aprsPass");
+    pv.trim();
+    if (pv.length()) {
+        int v;
+        if (!amsgPassValid(pv.c_str(), &v)) { sendFieldErr(PASS_FIELD, "0-32767 arası sayı olmalı"); return; }
+        newPass = v;
+    } else if (argStr("aprsPassClear") == "1") {
+        newPass = -1;
+    }
+    if (newPass != -2) {
+        aprsPassSet(newPass);
+        Serial.printf("[WEB] APRS-IS passcode %s\n", newPass >= 0 ? "kaydedildi" : "silindi");
     }
     settingsApply(s);
     Serial.println("[WEB] Ayarlar kaydedildi");
@@ -1229,6 +1254,11 @@ static void hAprs() {
     jwKStr(w, "stateText", AIS_STATE_TXT[v->state < 6 ? v->state : 5]);
     jwKStr(w, "server", v->server);
     jwKStr(w, "error", v->err);
+    jwKBool(w, "passSet", v->passSet);               // madde 32 (passcode değeri YOK)
+    jwKInt(w, "verified", v->verified);
+    jwKStr(w, "mode", amsgModeText(v->passSet, v->verified));
+    jwKInt(w, "acks", (long)v->acksSent);
+    jwKInt(w, "msgVer", (long)g_aprsMsgVersion);
     jwKInt(w, "lines", (long)v->lines);
     jwKInt(w, "parsed", (long)v->parsed);
     jwKInt(w, "rad", s.aprsRad);
@@ -1269,6 +1299,35 @@ static void hAprs() {
 }
 
 // GET /api/notify — son bildirimler (en yeni üstte)
+// Madde 32: GET /api/aprs/messages — son mesajlar (en yeni önce). Mesajlar
+// kişisel olabilir: web şifresi doluysa yetki ister, boşsa açık (checkAuth).
+static void hAprsMsgs() {
+    if (!checkAuth()) return;
+    static AmsgItem *it = nullptr;                   // ~3.5 KB: PSRAM
+    if (!it) it = (AmsgItem *)heap_caps_malloc(sizeof(AmsgItem) * AMSG_LIST_N, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!it) { sendErr(503, "bellek yok"); return; }
+    int n = aprsCopyMsgs(it, AMSG_LIST_N);
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKBool(w, "passSet", aprsPassGet() >= 0);
+    jwKey(w, "items");
+    jwArrOpen(w);
+    for (int i = 0; i < n; i++) {
+        jwObjOpen(w);
+        jwKStr(w, "from", it[i].from);
+        jwKStr(w, "to", it[i].to);
+        jwKStr(w, "no", it[i].msgno);
+        jwKStr(w, "text", it[i].text);
+        jwKNum(w, "t", (double)it[i].t, 0);
+        jwKInt(w, "ack", it[i].ack);
+        jwObjClose(w);
+    }
+    jwArrClose(w);
+    jwObjClose(w);
+    sendJson(w);
+}
+
 static void hNotify() {
     static NfItem *it = nullptr;                    // 20 x ~112 B: PSRAM
     if (!it) it = (NfItem *)heap_caps_malloc(NF_MAX * sizeof(NfItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1294,6 +1353,68 @@ static void hNotify() {
     jwArrClose(w);
     jwObjClose(w);
     sendJson(w);
+}
+
+// ---------------------------------------------------------------------
+//  Madde 38: POST /api/ota (multipart, alan "fw"). Yükleme bu (web) görevinde
+//  yazılır: görev yığını DAHİLİ RAM'de (xTaskCreatePinnedToCore), flash yazımı
+//  güvenli. Yetki webAuthRequiredForDanger() ile AYNI kural (şifre boşken 403);
+//  parça işleyicisinde yanıt gönderilemediği için karar burada verilir, yanıtı
+//  son işleyici aynı yardımcıyla yollar. Kurulum portalında web sunucusu zaten
+//  durur; ayrıca Wi-Fi bağlı değilse reddedilir.
+// ---------------------------------------------------------------------
+static int      s_otaDeny = 0;        // 0 izinli; aksi hâlde HTTP kodu
+static uint32_t s_otaRestartAt = 0;   // başarıdan sonra yeniden başlatma zamanı (millis)
+
+static void hOtaUpload() {
+    HTTPUpload &u = s_srv->upload();
+    if (u.status == UPLOAD_FILE_START) {
+        Settings s = settingsGet();
+        s_otaDeny = 0;
+        if (g_wifiState != WS_CONNECTED) s_otaDeny = 503;
+        else if (!wcDangerAllowed(s.webPass)) s_otaDeny = 403;
+        else if (wcAuthRequired(s.webPass) && !s_srv->authenticate("admin", s.webPass)) s_otaDeny = 401;
+        else if (g_otaState == OTAS_RUN || s_otaRestartAt) s_otaDeny = 409;
+        else if (!otaBegin(s_srv->clientContentLength())) s_otaDeny = 400;
+        Serial.printf("[WEB] OTA istegi: %s (%s)\n", u.filename.c_str(), s_otaDeny ? "reddedildi" : "basladi");
+    } else if (u.status == UPLOAD_FILE_WRITE) {
+        if (!s_otaDeny && g_otaState == OTAS_RUN) otaWrite(u.buf, u.currentSize);
+    } else if (u.status == UPLOAD_FILE_END) {
+        if (!s_otaDeny && g_otaState == OTAS_RUN) otaEnd();
+    } else if (u.status == UPLOAD_FILE_ABORTED) {
+        if (!s_otaDeny && g_otaState == OTAS_RUN) otaAbort(OTA_E_WRITE);
+    }
+}
+
+static void hOtaDone() {
+    if (!webAuthRequiredForDanger()) { s_otaDeny = 0; return; }   // 401/403 yanıtını bu yollar
+    int deny = s_otaDeny;
+    s_otaDeny = 0;
+    if (deny == 503) { sendErr(503, otaErrText(OTA_E_PORTAL)); return; }
+    if (deny == 409) { sendErr(409, otaErrText(OTA_E_BUSY)); return; }
+    if (g_otaState == OTAS_DONE && !s_otaRestartAt) {
+        JsonW w;
+        jwInit(w, s_json, JSON_CAP);
+        jwObjOpen(w);
+        jwKBool(w, "ok", true);
+        jwKStr(w, "msg", "Yüklendi ve doğrulandı; kart birkaç saniye içinde yeni sürümle açılacak");
+        jwObjClose(w);
+        sendJson(w);
+        s_otaRestartAt = millis() + 1500;            // yanıt gitsin, sonra yeniden başlat
+        return;
+    }
+    if (g_otaState == OTAS_FAIL) { sendErr(400, otaErrText(g_otaErr)); return; }
+    if (g_otaState == OTAS_RUN) otaAbort(OTA_E_SHORT);   // dosya parçası gelmedi / yarım kaldı
+    sendErr(400, "Dosya yok: 'fw' alanında firmware.bin gönderin");
+}
+
+static void otaRestartTick() {
+    if (!s_otaRestartAt || (int32_t)(millis() - s_otaRestartAt) < 0) return;
+    Serial.println("[OTA] Yeni surumle yeniden baslatiliyor");
+    Serial.flush();
+    WiFi.disconnect(true);                           // modeme deauth (yeniden bağlanma sorunsuz)
+    delay(300);
+    ESP.restart();
 }
 
 static void hRoot() {
@@ -1331,6 +1452,8 @@ static void setupRoutes() {
     s_srv->on("/api/sat", HTTP_GET, hSat);
     s_srv->on("/api/notify", HTTP_GET, hNotify);
     s_srv->on("/api/aprs", HTTP_GET, hAprs);
+    s_srv->on("/api/aprs/messages", HTTP_GET, hAprsMsgs);   // şifre doluysa yetkili
+    s_srv->on("/api/ota", HTTP_POST, hOtaDone, hOtaUpload);  // madde 38: şifre boşken 403
     s_srv->onNotFound(hNotFound);
     static const char *hdrs[] = {"Authorization", "If-None-Match"};
     s_srv->collectHeaders(hdrs, 2);
@@ -1369,6 +1492,7 @@ static void webTask(void *) {
         }
         s_srv->handleClient();
         clkvFlush();
+        otaRestartTick();
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 }

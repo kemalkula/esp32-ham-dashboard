@@ -127,6 +127,19 @@ void settingsApply(const Settings &s, bool save = true);
 // v önceden clkViewSanitize'dan geçmiş olmalı.
 void settingsSetClockView(uint8_t v, bool save);
 
+// APRS-IS passcode (madde 32): Settings'te DEĞİL (yedeğe, JSON'a, ayar
+// kopyalarına girmez). Yalnız NVS "aprsPc" + RAM'de tek değer. Kod passcode
+// HESAPLAMAZ; kullanıcı AYARLAR'dan / web'den girer. -1 = yok (yalnız dinleme).
+int  aprsPassGet();
+// v: 0..32767 ya da -1 (sil). NVS'e yazar: yalnız dahili yığınlı görevden
+// (LVGL ya da web). APRS görevi değişikliği 1 sn içinde görüp yeniden bağlanır.
+void aprsPassSet(int v);
+
+// APRS haritası görünümü (madde 34): yalnız LVGL görevinden okunur/yazılır.
+// blob = {R(km), z, ox, oy}; doğrulama lib/aprsmap amZoomLoad.
+bool amViewLoadNvs(float out[4]);
+void amViewSaveNvs(const float v[4]);
+
 // ---- DX spot halkası (en yeni üstte), PSRAM'de, g_dataMutex altında ----
 #define SPOT_RING 60
 extern volatile uint32_t g_spotVersion;     // yeni spot gelince artar

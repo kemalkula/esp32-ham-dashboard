@@ -229,7 +229,7 @@ Amatör uydular, yerden gönderilen sinyali alıp başka bir frekansta geri yay�
 
 **APRS** (Automatic Packet Reporting System), telsizcilerin konum, mesaj ve hava verisi paylaştığı dijital bir sistemdir. Türkiye'de ve Avrupa'da 144.800 MHz kullanılır. Telsizle gönderilen paketler internete de aktarılır (APRS-IS).
 
-Pano **APRS-IS'i yalnız dinler**. Paket göndermez, RF'e geri iletmez.
+Pano **APRS-IS'i dinler**. Konum ya da mesaj göndermez. Tek istisna: size gelen numaralı bir mesaja "aldım" demek için kısa bir **alındı onayı (ack)** gönderebilir; bunun için passcode girmeniz gerekir (aşağıda).
 
 - **Varsayılan kapalıdır.** AYARLAR → APRS-IS bölümünden açın.
 - Tablo, belirlediğiniz yarıçap (varsayılan 50 km) içindeki istasyonları gösterir: çağrı, tür (araç, ev, röle…), mesafe, yön, hız, son duyulma.
@@ -237,6 +237,25 @@ Pano **APRS-IS'i yalnız dinler**. Paket göndermez, RF'e geri iletmez.
 - Web panelinden bir **izleme listesi** verebilirsiniz; o zaman yalnız listedeki çağrılar için alarm gelir.
 
 Türkiye'de APRS trafiği seyrektir; listede az istasyon görmeniz normaldir. Yarıçapı büyütmek işe yarar.
+
+**Harita görünümü:** "Harita" düğmesiyle istasyonları kuşbakışı görürsünüz. Sol üstteki **+** ve **−** ile yakınlaşıp uzaklaşırsınız (en çok x16), **x1** ilk görünüme döner. Yakınken haritayı parmağınızla sürükleyerek kaydırabilirsiniz; parmağınızı kaldırınca harita yeniden çizilir (bir iki saniye sürer). Seçtiğiniz görünüm pano kapanıp açılınca da hatırlanır; AYARLAR'da filtre yarıçapını değiştirirseniz ilk görünüme döner.
+
+### APRS mesajları
+
+Başka bir telsizci size (çağrı işaretinize, herhangi bir SSID ile: TA1KE, TA1KE-5, TA1KE-9…) APRS mesajı gönderirse:
+
+- Ekranın üstünde bir bildirim şeridi çıkar.
+- APRS sekmesinde **Mesajlar** düğmesine basınca son 20 mesaj görünür: kimden geldiği, hangi SSID'nize geldiği, saat (yerel) ve metin. "Geri" ile istasyon listesine dönersiniz. Web panelinin APRS sekmesinde de aynı liste vardır.
+- Metindeki ekranda gösterilemeyen karakterler (ör. emoji) **?** olarak görünür.
+- Pano kapalıyken gelen mesajları göremezsiniz; APRS-IS mesaj saklamaz.
+
+**Alındı onayı (ack) ve passcode:** Mesajı gönderen cihaz, "aldım" yanıtı gelene kadar mesajı birkaç kez tekrarlar. Panonun bu yanıtı gönderebilmesi için APRS-IS'e **passcode** ile girmesi gerekir. Passcode, çağrı işaretinize özel 5 haneye kadar bir sayıdır; APRS yazılımlarının ve APRS-IS sunucularının sitelerinden öğrenebilirsiniz. Pano passcode'u kendisi hesaplamaz, siz girersiniz:
+
+- Ekranda AYARLAR → APRS-IS → passcode kutusu → **Kaydet** (silmek için **Sil**), ya da web panelinde AYARLAR → "APRS-IS passcode".
+- Passcode yalnız panonun belleğinde saklanır; ekranda, web panelinde ve ayar yedeği dosyasında gösterilmez.
+- Passcode yoksa pano **yalnız dinler**: mesajları gösterir ama onay göndermez (ekranda "Yalnız dinleme (passcode yok)").
+- Passcode yanlışsa sunucu girişi doğrulamaz; ekranda "Passcode doğrulanmadı" yazar ve yine onay gönderilmez.
+- Onaylar internetten bir iGate üzerinden telsiz frekansına da aktarılabilir; bu sizin çağrı işaretinizle ve lisansınız kapsamında yapılan bir yayındır.
 
 ---
 
@@ -279,6 +298,8 @@ Ekrandaki sekmelerin hepsi burada da var. Ek olarak uydu seçimi, APRS izleme li
 - SAAT sekmesinde bir saate tıklamak, ekrandaki gibi yalnız o saati büyük gösterir (pano ekranı da aynı görünüme geçer); büyük saate tıklayınca iki saate dönülür. Bunun için şifre sorulmaz.
 - APRS haritasını −/+ düğmeleri, fare tekerleği ya da telefonda iki parmakla yakınlaştırabilir, yakınken sürükleyerek kaydırabilirsiniz; "Sıfırla" ilk görünüme döner. Seçtiğiniz görünüm tarayıcıda hatırlanır (sayfayı yenileyince ya da yeniden açınca aynı yerden devam eder); AYARLAR'da APRS filtre yarıçapı değişirse ilk görünüme döner.
 - AYARLAR → Kayıtlı Wi-Fi ağları → **Ağları tara**: çevredeki ağlar listelenir; birini "Seç"ince adı kutuya yazılır, yalnız şifresini girip "Ağ ekle"ye basarsınız.
+- AYARLAR → **Yazılım güncelle (OTA)**: panoyu USB kablosu takmadan, Wi-Fi üzerinden güncelleyebilirsiniz. Size verilen `firmware.bin` dosyasını seçip "Yazılımı yükle"ye basın. Bunun için bir web şifresi tanımlı olmalıdır (şifre yokken kapalıdır). Yükleme sırasında pano ekranında ilerleme çubuğu görünür; **bitene kadar panonun gücünü kesmeyin.** Bitince pano kendiliğinden yeniden başlar. Yeni sürüm açılıp Wi-Fi'a bağlanamazsa, bir sonraki açılışta pano kendiliğinden eski sürüme döner. Yanlış dosya seçerseniz pano yüklemeyi reddeder, eski sürüm çalışmaya devam eder.
+- APRS sekmesindeki **Mesajlar** tablosu, web şifresi tanımlıysa şifre ister ("Şifre gir" düğmesi); mesajlarınızı aynı ağdaki başkaları görmesin diye.
 - Bağlantı şifrelenmemiştir (HTTP). Paneli yalnız güvendiğiniz ev ağında kullanın; modeminizden internete port açmayın.
 
 ---

@@ -429,6 +429,11 @@ uint16_t aprsClampCd(int v) { return (uint16_t)clampI(v, APRS_CD_MIN, APRS_CD_MA
 uint8_t  aprsClampAge(int v) { return (uint8_t)clampI(v, APRS_AGE_MIN, APRS_AGE_MAX); }
 
 void aprsLoginLine(char *out, size_t n, const char *call, double lat, double lon, int radiusKm) {
+    aprsLoginLineEx(out, n, call, -1, lat, lon, radiusKm, false);
+}
+
+void aprsLoginLineEx(char *out, size_t n, const char *call, int pass, double lat, double lon, int radiusKm,
+                     bool msgFilter) {
     // APRS-IS girişinde çağrı yalnız A-Z 0-9 '-' (ör. "TA1KE/P" -> "TA1KE")
     char c[APRS_CALL_MAX];
     size_t k = 0;
@@ -439,6 +444,15 @@ void aprsLoginLine(char *out, size_t n, const char *call, double lat, double lon
     }
     c[k] = 0;
     if (!k) strcpy(c, "N0CALL");
-    snprintf(out, n, "user %s pass -1 vers TelsizPanosu 1.0 filter r/%.2f/%.2f/%d\r\n", c, lat, lon,
-             (int)aprsClampRad(radiusKm));
+    if (pass < 0 || pass > 32767) pass = -1;
+    // Mesaj filtresi: temel çağrı (SSID'siz) + '*' -> tüm SSID'lere gelenler.
+    // TA1KEA gibi fazlalıklar kodda (lib/aprsmsg amsgForMe) elenir.
+    char g[APRS_CALL_MAX + 4] = "";
+    if (msgFilter && strcmp(c, "N0CALL") != 0) {
+        size_t b = 0;
+        while (c[b] && c[b] != '-' && b + 1 < sizeof(c)) b++;
+        if (b) snprintf(g, sizeof(g), " g/%.*s*", (int)b, c);
+    }
+    snprintf(out, n, "user %s pass %d vers TelsizPanosu 1.0 filter r/%.2f/%.2f/%d%s\r\n", c, pass, lat, lon,
+             (int)aprsClampRad(radiusKm), g);
 }
