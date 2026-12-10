@@ -31,6 +31,8 @@
 #include "aprs_is.h"
 #include "aprsmap.h"
 #include "cat.h"
+#include "reset_log.h"
+#include "webcfg.h"
 #include <lvgl.h>
 #include <WiFi.h>
 #include <time.h>
@@ -671,11 +673,8 @@ static void onClockTap(lv_event_t *e) {
     uint8_t nv = clkViewOnTap(s_clkView, tapped);
     clkShowView(nv);
     updateClock(time(nullptr));                  // yeni panel hemen dolsun
-    Settings s = settingsGet();
-    if (s.clockView != nv) {
-        s.clockView = nv;
-        settingsApply(s);                        // NVS: yeniden başlatmada korunur
-    }
+    // Yalnız clockView alanı (madde 33): web'den eşzamanlı kayıt ezilmez
+    if (settingsGet().clockView != nv) settingsSetClockView(nv, true);   // NVS: LVGL görevi (dahili yığın)
 }
 
 static void buildClockTab(lv_obj_t *tab) {
@@ -2183,6 +2182,24 @@ static void fillSettingsFields() {
     s_dxDirty = true;                    // yön/mesafe yeni lokatöre göre
 }
 
+// Madde 31: hatalı alan kırmızı çerçeveyle işaretlenir ve görünür yere
+// kaydırılır; ileti alanın adıyla başlar. Bir sonraki Kaydet'te temizlenir.
+static lv_obj_t *s_errTa = nullptr;
+static void fieldErrClear() {
+    if (!s_errTa) return;
+    lv_obj_remove_local_style_prop(s_errTa, LV_STYLE_BORDER_COLOR, 0);
+    lv_obj_remove_local_style_prop(s_errTa, LV_STYLE_BORDER_WIDTH, 0);
+    s_errTa = nullptr;
+}
+static void fieldErr(lv_obj_t *ta, const char *txt) {
+    setMsg(setStatus, false, txt);
+    fieldErrClear();
+    s_errTa = ta;
+    lv_obj_set_style_border_color(ta, COL_POOR, 0);
+    lv_obj_set_style_border_width(ta, 3, 0);
+    lv_obj_scroll_to_view_recursive(ta, LV_ANIM_ON);
+}
+
 static void upperTrim(const char *in, char *out, size_t n) {
     size_t k = 0;
     for (const char *p = in; *p && k + 1 < n; ++p)
@@ -2204,13 +2221,14 @@ static void onSaveSettings(lv_event_t *) {
     opClean(lv_textarea_get_text(taOpMail), mail, sizeof(mail));
     const char *host = lv_textarea_get_text(taHost);
     long port = atol(lv_textarea_get_text(taPort));
-    if (!callValid(call)) { setMsg(setStatus, false, "Çağrı işareti geçersiz: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)"); return; }
-    if (!locValid(loc)) { setMsg(setStatus, false, "Lokatör geçersiz: 4 ya da 6 karakter (ör. KN40GX)"); return; }
-    if (!opNameValid(name)) { setMsg(setStatus, false, "Ad soyad en çok 40 bayt olmalı (Türkçe harf 2 bayt)"); return; }
-    if (!opEmailValid(mail)) { setMsg(setStatus, false, "E-posta geçersiz: içinde @ olmalı, boşluk olmamalı, en çok 64 bayt"); return; }
-    if (!callValid(login)) { setMsg(setStatus, false, "Cluster girişi geçersiz: 3-15 karakter, A-Z 0-9 / -"); return; }
-    if (!hostValid(host)) { setMsg(setStatus, false, "Cluster sunucusu geçersiz: 3-63 karakter, harf, rakam, . -"); return; }
-    if (port < 1 || port > 65535) { setMsg(setStatus, false, "Port 1-65535 arası olmalı"); return; }
+    fieldErrClear();
+    if (!callValid(call)) { fieldErr(taCall, "Çağrı işareti geçersiz: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)"); return; }
+    if (!locValid(loc)) { fieldErr(taLoc, "Lokatör geçersiz: 4 ya da 6 karakter (ör. KN40GX)"); return; }
+    if (!opNameValid(name)) { fieldErr(taOpName, "Ad Soyad geçersiz: en çok 40 bayt (Türkçe harf 2 bayt)"); return; }
+    if (!opEmailValid(mail)) { fieldErr(taOpMail, "E-posta geçersiz: içinde @ olmalı, boşluk olmamalı, en çok 64 bayt"); return; }
+    if (!callValid(login)) { fieldErr(taLogin, "Cluster girişi geçersiz: 3-15 karakter, A-Z 0-9 / -"); return; }
+    if (!hostValid(host)) { fieldErr(taHost, "Cluster sunucusu geçersiz: 3-63 karakter, harf, rakam, . -"); return; }
+    if (port < 1 || port > 65535) { fieldErr(taPort, "Port geçersiz: 1-65535 arası olmalı"); return; }
     strlcpy(s.callsign, call, sizeof(s.callsign));
     strlcpy(s.locator, loc, sizeof(s.locator));
     strlcpy(s.opName, name, sizeof(s.opName));
@@ -2526,17 +2544,38 @@ static void rebuildWifiList() {
 }
 
 // ---- Web paneli şifresi ----
+// Madde 42: boş kutu + düğme = şifreyi kaldır (onaylı). Şifre boşken web
+// panelinde şifre sorulmaz; yedekten geri yükleme (ve ileride OTA) kapalıdır.
+static void webPassStore(const char *p) {
+    Settings s = settingsGet();
+    strlcpy(s.webPass, p, sizeof(s.webPass));
+    settingsApply(s);                    // LVGL görevi (dahili yığın): NVS güvenli
+    lv_textarea_set_text(taWebPass, "");
+    setMsg(webInfo, true, p[0] ? "Web şifresi değiştirildi" : "Web şifresi kaldırıldı: panel şifre sormaz");
+}
+
+static void onWebPassClearConfirm(lv_event_t *e) {
+    lv_obj_t *mbox = lv_event_get_current_target(e);
+    if (lv_msgbox_get_active_btn(mbox) == 0) webPassStore("");   // "Evet"
+    lv_msgbox_close_async(mbox);
+}
+
 static void onWebPass(lv_event_t *) {
     kbHide();
     const char *p = lv_textarea_get_text(taWebPass);
     size_t n = strlen(p);
-    Settings s = settingsGet();
-    if (n < 4 || n >= sizeof(s.webPass)) { setMsg(webInfo, false, "Şifre 4-32 karakter olmalı"); return; }
-    if (!asciiPrintable(p)) { setMsg(webInfo, false, "Şifre yalnız ASCII olmalı (Türkçe harf olmaz)"); return; }
-    strlcpy(s.webPass, p, sizeof(s.webPass));
-    settingsApply(s);
-    lv_textarea_set_text(taWebPass, "");
-    setMsg(webInfo, true, "Web şifresi değiştirildi");
+    if (!wcPassLenOk(n)) { setMsg(webInfo, false, "Şifre boş ya da 4-32 karakter olmalı"); return; }
+    if (n && !asciiPrintable(p)) { setMsg(webInfo, false, "Şifre yalnız ASCII olmalı (Türkçe harf olmaz)"); return; }
+    if (n) { webPassStore(p); return; }
+    if (!wcAuthRequired(settingsGet().webPass)) { setMsg(webInfo, false, "Şifre zaten boş (panel şifre sormuyor)"); return; }
+    static const char *btns[] = {"Evet", "Hayır", ""};
+    lv_obj_t *mbox = lv_msgbox_create(nullptr, "Web şifresi",
+        "Şifre kaldırılacak; aynı ağdaki herkes ayarları\ndeğiştirebilir. Yedekten yükleme kapanır.\nDevam edilsin mi?", btns, false);
+    lv_obj_set_width(mbox, 600);
+    lv_obj_set_style_text_font(mbox, &font_tr_20, 0);
+    lv_obj_set_height(lv_msgbox_get_btns(mbox), 60);
+    lv_obj_add_event_cb(mbox, onWebPassClearConfirm, LV_EVENT_VALUE_CHANGED, nullptr);
+    lv_obj_center(mbox);
 }
 
 static void onPortalBtn(lv_event_t *)  { g_portalRequested = true; }
@@ -2574,12 +2613,13 @@ static lv_obj_t *mkSection(lv_obj_t *tab, lv_coord_t y, lv_coord_t h, const char
 }
 
 // AYARLAR yerleşimi (sekme içeriği 770 px genişlik, bölümler arası 8 px):
-//   İstasyon ve operatör  y    0, h 304  (çağrı+lokatör / ad+e-posta / cluster + Kaydet)
-//   Ekran parlaklığı      y  312, h 100
-//   Ekran koruyucu        y  420, h 156  (süre kaydırıcısı + gece aralığı)
-//   Pil ölçümü            y  584, h 100
-//   Otomatik gezinme      y  692, h 100
-//   Gray line haritası    y  800, h 100
+//   İstasyon ve operatör  y    0, h 416  (çağrı+lokatör / ad+e-posta / cluster +
+//                                         Cluster yeniden bağlan / Kaydet en altta)
+//   Ekran parlaklığı      y  424, h 100
+//   Ekran koruyucu        y  532, h 156  (süre kaydırıcısı + gece aralığı)
+//   Pil ölçümü            y  696, h 100
+//   Otomatik gezinme      y  804, h 100
+//   Gray line haritası    y  912, h 100
 //   (buildExtSettings: uydu, APRS, bildirim bölümleri; y sırayla artar)
 //   Kayıtlı Wi-Fi ağları, Web paneli, Durum (en altta)
 #define SET_GAP 8
@@ -2886,9 +2926,11 @@ static void buildSettingsTab(lv_obj_t *tab) {
     // Panel iç alanı 754 x 288. Satır = başlık 20 + kutu 44 = 64, satır arası 68.
     //   y  28: Çağrı işareti | Lokatör
     //   y  96: Ad Soyad      | E-posta          (çağrı işaretinin hemen altı)
-    //   y 164: Cluster girişi | Cluster sunucusu | Port | [Kaydet]
-    //   y 234: durum/uyarı satırı (en çok 3 satır x 18 px -> 288)
-    lv_obj_t *p = mkSection(tab, y, 304, "İstasyon ve operatör");
+    //   y 164: Cluster girişi | Cluster sunucusu | Port
+    //   y 236: [Cluster yeniden bağlan] (madde 31: cluster alanlarının hemen altında)
+    //   y 292: [Kaydet]  "Bu karttaki bütün ayarları kaydeder."  (kartın en altı)
+    //   y 344: durum/uyarı satırı (en çok 3 satır x 18 px -> 398)
+    lv_obj_t *p = mkSection(tab, y, 416, "İstasyon ve operatör");
     taCall   = mkTa(p, 0,   28, 170, "Çağrı işareti", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
     taLoc    = mkTa(p, 180, 28, 120, "Lokatör", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_textarea_set_accepted_chars(taCall, TRKB_ACCEPT_CALL);   // Türkçe harf girilemez
@@ -2903,13 +2945,18 @@ static void buildSettingsTab(lv_obj_t *tab) {
     lv_textarea_set_accepted_chars(taLogin, TRKB_ACCEPT_CALL);
     lv_textarea_set_accepted_chars(taHost, TRKB_ACCEPT_HOST);
     lv_textarea_set_accepted_chars(taPort, "0123456789");
-    mkBtn(p, 604, 184, 150, 44, LV_SYMBOL_SAVE "  Kaydet", onSaveSettings, lv_color_hex(0x1565C0));
+    mkBtn(p, 0, 236, 330, 44, LV_SYMBOL_REFRESH "  Cluster yeniden bağlan", onReconnBtn, lv_color_hex(0x2E7D32));
+    lv_obj_t *recHint = mkLabel(p, &font_tr_16, COL_DIM, "Kayıtlı cluster ayarıyla hemen yeniden\nbağlanır (önce Kaydet'e basın).");
+    lv_obj_set_pos(recHint, 344, 240);
+    mkBtn(p, 0, 292, 200, 44, LV_SYMBOL_SAVE "  Kaydet", onSaveSettings, lv_color_hex(0x1565C0));
+    lv_obj_t *saveHint = mkLabel(p, &font_tr_16, COL_DIM, "Bu karttaki bütün ayarları kaydeder.");
+    lv_obj_set_pos(saveHint, 214, 304);
     setStatus = mkLabel(p, &font_tr_16, COL_DIM,
         "Ad/e-posta açılış ekranında bir sonraki açılışta görünür. Cluster değişirse yeniden bağlanır.");
     lv_label_set_long_mode(setStatus, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(setStatus, 754);
-    lv_obj_set_pos(setStatus, 0, 234);
-    y += 304 + SET_GAP;
+    lv_obj_set_pos(setStatus, 0, 344);
+    y += 416 + SET_GAP;
 
     // --- Ekran parlaklığı (yazılım karartması; PWM yok) ---
     p = mkSection(tab, y, 100, "Ekran parlaklığı");
@@ -3054,6 +3101,8 @@ static void buildSettingsTab(lv_obj_t *tab) {
     lv_textarea_set_placeholder_text(taWebPass, "yeni web şifresi");
     lv_textarea_set_password_mode(taWebPass, true);
     mkBtn(p, 270, 50, 260, 44, LV_SYMBOL_EDIT "  Şifreyi değiştir", onWebPass, lv_color_hex(0x37474F));
+    lv_obj_t *wpHint = mkLabel(p, &font_tr_16, COL_DIM, "Boş bırakıp basarsanız\nşifre kaldırılır (onaylı).");
+    lv_obj_set_pos(wpHint, 544, 54);
     y += 130 + SET_GAP;
 
     // --- Durum + düğmeler ---
@@ -3062,12 +3111,12 @@ static void buildSettingsTab(lv_obj_t *tab) {
     lv_label_set_long_mode(setInfo, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(setInfo, 440);
     lv_obj_set_pos(setInfo, 0, 30);
+    // "Cluster yeniden bağlan" 2026-12-10'dan beri İstasyon bölümünde (madde 31)
     mkBtn(p, 460, 30, 290, 64,  LV_SYMBOL_WIFI "  Kurulum portalı",   onPortalBtn,  lv_color_hex(0x1565C0));
-    mkBtn(p, 460, 104, 290, 64, LV_SYMBOL_REFRESH "  Cluster yeniden", onReconnBtn, lv_color_hex(0x2E7D32));
-    mkBtn(p, 460, 178, 290, 64, LV_SYMBOL_POWER "  Yeniden başlat",   onRestartBtn, lv_color_hex(0x6D4C41));
+    mkBtn(p, 460, 104, 290, 64, LV_SYMBOL_POWER "  Yeniden başlat",   onRestartBtn, lv_color_hex(0x6D4C41));
     lv_obj_t *hint = mkLabel(p, &font_tr_16, COL_DIM,
         "Portal: telefonla '" PORTAL_AP_NAME "'\nağına bağlanın, 192.168.4.1 adresini açın.");
-    lv_obj_set_pos(hint, 460, 252);
+    lv_obj_set_pos(hint, 460, 178);
 }
 
 static void updateSettings() {
@@ -3088,18 +3137,21 @@ static void updateSettings() {
              "Wi-Fi: %s\n"
              "SSID: %s\n"
              "IP: %s  RSSI: %d dBm\n"
-             "Boş RAM: %u KB  PSRAM: %u KB",
+             "Boş RAM: %u KB  PSRAM: %u KB\n"
+             "Son açılış: %s",
              s.callsign, s.locator, s.clusterHost, s.clusterPort, s.clusterLogin,
              csTxt[g_clusterState < 6 ? g_clusterState : 0],
              wsTxt[g_wifiState & 3],
              g_wifiState == WS_PORTAL ? PORTAL_AP_NAME : WiFi.SSID().c_str(),
              ipBuf, (int)WiFi.RSSI(),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             rrText(resetReasonNow()));
     lv_label_set_text(setInfo, buf);
 
     if (g_wifiState == WS_CONNECTED)
-        snprintf(buf, sizeof(buf), "Adres: http://%s/   http://%s.local/   (ayar şifresi kullanıcı: admin)", ipBuf, WEB_HOSTNAME);
+        snprintf(buf, sizeof(buf), "Adres: http://%s/   http://%s.local/   %s", ipBuf, WEB_HOSTNAME,
+                 wcAuthRequired(s.webPass) ? "(şifre kullanıcısı: admin)" : "(şifresiz: herkes değiştirebilir)");
     else
         snprintf(buf, sizeof(buf), "Wi-Fi bağlanınca: http://<IP>/  http://%s.local/", WEB_HOSTNAME);
     if (strcmp(lv_label_get_text(webInfo), buf) != 0 &&

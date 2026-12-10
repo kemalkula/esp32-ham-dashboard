@@ -36,7 +36,8 @@ t('sozdizimi', () => { new Function(script); });
 const a = script.indexOf('/*SAF-BAS*'), b = script.indexOf('/*SAF-SON*/');
 ok(a >= 0 && b > a, 'SAF blok işaretleri yok');
 const F = new Function(script.slice(a, b) +
-  '\nreturn {b64,pwCheck,clkOnTap,hdrMode,amClamp,amZoomAt,amPanBy,amViewStr,amViewLoad,AMZ_MIN,AMZ_MAX};')();
+  '\nreturn {b64,pwCheck,clkOnTap,hdrMode,amClamp,amZoomAt,amPanBy,amViewStr,amViewLoad,AMZ_MIN,AMZ_MAX,fieldId,bkName,bkCheck,rstTime};')();
+const webCpp = readFileSync(join(root, 'src', 'web.cpp'), 'utf8');
 
 t('sifre_denetimi', () => {
   eq(F.pwCheck('abcd', 'abcd'), '');
@@ -47,6 +48,9 @@ t('sifre_denetimi', () => {
   ok(F.pwCheck('şifre1', 'şifre1').includes('ASCII'));
   ok(F.pwCheck('ab\tcd', 'ab\tcd').includes('ASCII'));                  // kontrol karakteri
   eq(F.pwCheck('a b~!', 'a b~!'), '');                                   // 0x20-0x7E (sunucu asciiPrintable)
+  // Madde 42: boş yeni şifre = şifreyi kaldır (sayfa ayrıca confirm sorar)
+  eq(F.pwCheck('', ''), '');
+  eq(F.pwCheck('', 'a'), 'Yeni şifreler aynı değil');
 });
 
 t('basic_auth_kodlama', () => {
@@ -101,7 +105,7 @@ t('kimlikler_ve_eski_alanlar', () => {
   const missing = [...used].filter(i => !ids.has(i) && !dynamic.test(i));
   eq(missing.join(','), '', 'HTML\'de olmayan kimlik');
   ok(!ids.has('pw') && !ids.has('s_newpass'), 'eski şifre alanları duruyor');
-  ['pwm', 'pwmI', 'p_cur', 'p_new', 'p_new2', 'p_upd', 'wscan', 'tU', 'tL', 'amIn', 'amOut', 'amRst']
+  ['pwm', 'pwmI', 'p_cur', 'p_new', 'p_new2', 'p_upd', 'wscan', 'tU', 'tL', 'amIn', 'amOut', 'amRst', 'bkDown', 'bkUp', 'bkFile', 'rstl', 'p_st']
     .forEach(i => ok(ids.has(i), i + ' yok'));
   // localStorage yalnız APRS harita görünümü ('amView') için; şifre orada tutulmaz
   const lsKeys = [...script.matchAll(/localStorage\.(?:setItem|getItem|removeItem)\('([^']+)'/g)].map(m => m[1]);
@@ -122,6 +126,61 @@ t('yetkili_istekler_tek_akistan', () => {
   // Ayar değiştiren uç noktaların hepsi post() ile çağrılıyor
   for (const u of ['/api/settings', '/api/wifi/add', '/api/wifi/delete', '/api/wifi/scan', '/api/portal', '/api/cluster/reconnect', '/api/screen/wake'])
     ok(new RegExp("post\\('" + u.replace(/\//g, '\\/') + "'").test(script), u + ' post() ile çağrılmıyor');
+  // Yedek uç noktaları da aynı yetkili akıştan (areq)
+  ok(/areq\('\/api\/backup',\{m:'GET'\}\)/.test(script), 'yedek indirme areq ile değil');
+  ok(/areq\('\/api\/restore',\{body:t,ct:'application\/json'\}\)/.test(script), 'geri yükleme areq ile değil');
+});
+
+t('sifre_penceresi_yalniz_401de', () => {
+  // Madde 42: şifre boşken sunucu 401 dönmez -> pencere hiç açılmamalı. areq içinde askPw
+  // yalnız 401 dalında çağrılır; şifre yoksa istek Authorization'sız gider.
+  const ar = script.slice(script.indexOf('async function areq('), script.indexOf('function post('));
+  ok(ar.length > 50, 'areq yok');
+  const i401 = ar.indexOf('r.status==401'), iAsk = ar.indexOf('askPw(');
+  ok(i401 >= 0 && iAsk > i401, 'askPw 401 dalından önce çağrılıyor');
+  eq((ar.match(/askPw\(/g) || []).length, 1, 'askPw sayısı');
+  ok(/if\(pw!=null&&pw!==''\)h\.Authorization=/.test(ar), 'şifre yokken başlık gitmemeli');
+  ok(/st\.authOn/.test(script), 'authOn kullanılmıyor');
+  ok(/confirm\('Şifre kaldırılacak; aynı ağdaki herkes ayarları değiştirebilir/.test(script), 'boş şifre onayı yok');
+});
+
+t('hata_alani_isaretlenir', () => {
+  // Madde 31: sunucu {"field":k} dönünce o kutu işaretlenir; kimlikler HTML'de olmalı
+  const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const keys = [...webCpp.matchAll(/\{"([A-Za-z]+)", "[^"]+", (?:true|false), (?:true|false)\}/g)].map(m => m[1]);
+  ok(keys.length >= 38, 'SET_FIELDS okunamadı: ' + keys.length);
+  const notOnCard = new Set(['satOn', 'satRem', 'clockView']);   // Uydu sekmesi / saat tıklaması
+  const missing = keys.filter(k => !notOnCard.has(k) && !/^s_sg\d$/.test(F.fieldId(k)) && !ids.has(F.fieldId(k)));
+  eq(missing.join(','), '', 'kutusu olmayan alan');
+  eq(F.fieldId('satGrp'), 's_sg0'); eq(F.fieldId('newpass'), 'p_new'); eq(F.fieldId('aprsWl'), 's_aprsWl');
+  ok(/if\(j\.field\)markField\(j\.field\)/.test(script), 'sunucu hatasında alan işaretlenmiyor');
+  // Kaydet en altta + açıklama; Cluster yeniden bağlan cluster alanlarının hemen altında
+  const iPort = html.indexOf('id="s_cport"'), iRecon = html.indexOf('id="recon"'), iBright = html.indexOf('id="s_bright"'), iSave = html.indexOf('id="saveS"');
+  ok(iPort < iRecon && iRecon < iBright && iBright < iSave, 'düğme sırası');
+  ok(html.slice(iSave, iSave + 200).includes('Bu karttaki bütün ayarları kaydeder.'), 'Kaydet açıklaması yok');
+});
+
+t('yedek_dosyasi', () => {
+  eq(F.bkName(1765400000, 180), 'telsiz-panosu-yedek-20251210-2353.json');   // 2025-12-10 20:53 UTC + 3 sa
+  eq(F.bkCheck(''), 'Dosya boş');
+  eq(F.bkCheck('{'), 'Dosya JSON değil');
+  eq(F.bkCheck('[1]'), 'Dosya JSON nesnesi değil');
+  eq(F.bkCheck('{"app":"baska","ver":1}'), 'Bu dosya Telsiz Panosu yedeği değil');
+  eq(F.bkCheck('{"ver":2}'), 'Yedek sürümü desteklenmiyor');
+  eq(F.bkCheck('{"app":"telsiz-panosu","ver":1,"call":"TA1ABC"}'), '');
+  eq(F.bkCheck('{"ver":1,"x":"' + 'a'.repeat(9000) + '"}'), 'Dosya çok büyük (en çok 8 KB)');
+  eq(F.rstTime(0, 180), 'saat yok');
+  eq(F.rstTime(1765400000, 180), '10.12.2025 23:53');
+  eq(F.rstTime(1765400000 + 3600, 180), '11.12.2025 00:53');   // gece yarısını aşar
+  // Sunucu tarafı (web.cpp putBackup): dosyaya şifre, passcode, Wi-Fi girmez
+  const pb = webCpp.slice(webCpp.indexOf('static void putBackup('), webCpp.indexOf('static void hBackup('));
+  ok(pb.length > 200, 'putBackup bulunamadı');
+  ok(!/webPass|pass|ssid|wifi|passcode/i.test(pb), 'yedekte şifre/Wi-Fi alanı var');
+  ok(/\{"newpass", "Yeni şifre", true, false\}/.test(webCpp), 'newpass yedek dışı değil');
+  // Geri yükleme şifre boşken kapalı (403) ve OTA için ortak denetim var
+  const hr = webCpp.slice(webCpp.indexOf('static void hRestore('), webCpp.indexOf('static void hRestore(') + 200);
+  ok(/webAuthRequiredForDanger\(\)/.test(hr), 'restore tehlikeli işlem denetimi yok');
+  ok(/sendErr\(403, "Önce bir web şifresi tanımlayın/.test(webCpp), '403 iletisi yok');
 });
 
 t('yoklama_az_ve_gizliyken_durur', () => {

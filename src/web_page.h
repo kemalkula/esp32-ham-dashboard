@@ -35,6 +35,7 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 .mod{position:fixed;inset:0;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;z-index:20}.mod[hidden]{display:none}
 .mbox{background:var(--pn);border:1px solid var(--ln);border-radius:10px;padding:16px;width:min(360px,92vw)}.mbox h3{margin:0 0 6px}.mbox input{width:100%;margin-top:8px}
 .err{color:#ff6b6b;min-height:1.3em;margin-top:4px}
+.bad{outline:3px solid #ff6b6b;outline-offset:1px}
 .tile.clk{cursor:pointer;user-select:none}.tile.clk:hover{outline:1px solid var(--ln)}
 .solo{grid-column:1/-1}.solo .big{font-size:clamp(56px,15vw,170px);line-height:1.05;font-weight:700}
 .amc{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;margin-bottom:6px}.amc button.b{min-width:42px;font-size:18px;padding:4px 10px}
@@ -88,6 +89,7 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <div class="row"><div><label>Ad Soyad (açılış ekranı, en çok 40 bayt)</label><input id="s_opname" size="26" maxlength="40"></div><div><label>E-posta (açılış ekranı, en çok 64 bayt)</label><input id="s_opmail" size="30" maxlength="64" autocomplete="email"></div></div>
   <div class="dim">Çağrı ve lokatör yalnız A-Z 0-9 / - (Türkçe harf olmaz); ad soyadda Türkçe harf kullanılabilir. Ad/e-posta açılış ekranında bir sonraki açılışta görünür.</div>
   <div class="row"><div><label>Cluster girişi</label><input id="s_clog" size="10"></div><div><label>Cluster sunucusu</label><input id="s_chost" size="22"></div><div><label>Port</label><input id="s_cport" size="6" type="number"></div></div>
+  <div class="row"><button class="b grn" id="recon" type="button">Cluster yeniden bağlan</button><span class="dim">Kayıtlı cluster ayarıyla hemen yeniden bağlanır (değiştirdiyseniz önce Kaydet).</span></div>
   <h3>Ekran parlaklığı</h3>
   <div class="row"><div><label>Işık (<span id="brv">-</span>)</label><input id="s_bright" type="range" min="30" max="100" step="5"></div>
   <div class="dim">Yazılımla karartma: bu kartta arka ışık yalnız aç/kapa; arka ışık kısılmaz, güç tasarrufu yok.</div></div>
@@ -115,16 +117,20 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <h3>CAT (Kenwood TS-480)</h3>
   <div class="row"><label><input type="checkbox" id="s_catOn"> Açık (kapalıyken UART açılmaz)</label><div><label>Hız (baud, 8N1)</label><select id="s_catBaud"><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div><label><input type="checkbox" id="s_catWarn"> Bant dışı QSY uyarısı</label></div>
   <div class="dim" id="catst">Yalnız okuma + frekans/mod ayarı (FA/MD); yayına geçirme, güç, anten, menü komutu gönderilmez. QSY yalnız ekranda, DX spotuna dokunup onaylayarak yapılır.</div>
-  <p class="row"><button class="b" id="saveS">Kaydet</button><button class="b grn" id="recon">Cluster yeniden bağlan</button></p></div>
+  <p class="row"><button class="b" id="saveS">Kaydet</button><span class="dim">Bu karttaki bütün ayarları kaydeder. Bir alan hatalıysa hiçbiri kaydedilmez; hatalı alan işaretlenir.</span></p></div>
  <div class="card"><h3>Kayıtlı Wi-Fi ağları</h3><div id="wcon" class="dim"></div>
   <div class="scroll" style="max-height:24em;overflow-y:auto"><table><thead><tr><th>SSID</th><th>Son RSSI</th><th></th></tr></thead><tbody id="wl"></tbody></table></div>
   <div class="row" style="margin-top:8px"><button class="b" id="wscan" type="button">Ağları tara</button><span class="dim" id="wscs">Taramada bulunan bir ağı seçin: SSID kutuya dolar, yalnız şifreyi girin.</span></div>
   <div id="wsw" class="scroll" hidden><table><thead><tr><th>SSID</th><th>Sinyal</th><th>Güvenlik</th><th></th></tr></thead><tbody id="wsc"></tbody></table></div>
   <div class="row"><div><label>Yeni ağ SSID</label><input id="w_ssid" size="16"></div><div><label>Şifre</label><input id="w_pass" type="password" size="16" autocomplete="new-password"></div><button class="b" id="wadd">Ağ ekle</button></div>
   <p class="row"><button class="b red" id="portal">Kurulum portalını aç</button></p></div>
- <div class="card"><h3>Şifre</h3><div class="dim">Kullanıcı adı: admin. Okuma serbest; ayar değiştiren işlemler şifre ister. Şifre bir kez doğru girilince bu sekme kapanana kadar yeniden sorulmaz (yalnız bu sekmenin oturum belleğinde tutulur).</div>
-  <div class="row"><div><label>Mevcut şifre</label><input id="p_cur" type="password" size="14" autocomplete="current-password"></div><div><label>Yeni şifre (4-32, ASCII)</label><input id="p_new" type="password" size="14" maxlength="32" autocomplete="new-password"></div><div><label>Yeni şifre (tekrar)</label><input id="p_new2" type="password" size="14" maxlength="32" autocomplete="new-password"></div><button class="b" id="p_upd" type="button">Güncelle</button></div>
+ <div class="card"><h3>Şifre</h3><div class="dim">Kullanıcı adı: admin. Okuma serbest; ayar değiştiren işlemler şifre ister. Şifre bir kez doğru girilince bu sekme kapanana kadar yeniden sorulmaz (yalnız bu sekmenin oturum belleğinde tutulur). Yeni şifreyi boş bırakırsanız şifre kaldırılır: panel hiç şifre sormaz, ama yedekten yükleme kapanır.</div><div id="p_st" class="dim"></div>
+  <div class="row"><div><label>Mevcut şifre</label><input id="p_cur" type="password" size="14" autocomplete="current-password"></div><div><label>Yeni şifre (boş ya da 4-32, ASCII)</label><input id="p_new" type="password" size="14" maxlength="32" autocomplete="new-password"></div><div><label>Yeni şifre (tekrar)</label><input id="p_new2" type="password" size="14" maxlength="32" autocomplete="new-password"></div><button class="b" id="p_upd" type="button">Güncelle</button></div>
   <p class="row"><button class="b red" id="p_forget" type="button">Bu sekmedeki şifreyi unut</button></p></div>
+ <div class="card"><h3>Ayar yedeği</h3><div class="dim">Ayarlar JSON dosyası olarak iner. Dosyaya hiçbir şifre girmez (web şifresi, Wi-Fi ağları ve şifreleri, APRS-IS passcode). Yüklemede her alan denetlenir; biri hatalıysa hiçbiri yazılmaz.</div>
+  <div class="row"><button class="b" id="bkDown" type="button">Yedek indir</button><input id="bkFile" type="file" accept=".json,application/json"><button class="b red" id="bkUp" type="button">Yedekten yükle</button></div>
+  <div class="dim" id="bkSt"></div></div>
+ <div class="card"><h3>Son açılışlar</h3><div id="rstl" class="dim">-</div></div>
  <div class="card dim" id="sys"></div>
 </section>
 </main><div id="msg"></div>
@@ -136,7 +142,7 @@ function msg(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTi
 async function get(u){const r=await fetch(u,{cache:'no-store'});return r.json()}
 /*SAF-BAS* saf fonksiyonlar (DOM yok): test/test_web_js/web_js_test.mjs bu bloğu ayıklayıp test eder */
 const b64=s=>btoa(Array.from(new TextEncoder().encode(s),c=>String.fromCharCode(c)).join(''));
-function pwCheck(n,n2){if(n!==n2)return'Yeni şifreler aynı değil';if(n.length<4||n.length>32)return'Yeni şifre 4-32 karakter olmalı';if(!/^[\x20-\x7e]+$/.test(n))return'Şifre yalnız ASCII olmalı (Türkçe harf olmaz)';return''}
+function pwCheck(n,n2){if(n!==n2)return'Yeni şifreler aynı değil';if(n==='')return'';if(n.length<4||n.length>32)return'Yeni şifre 4-32 karakter olmalı';if(!/^[\x20-\x7e]+$/.test(n))return'Şifre yalnız ASCII olmalı (Türkçe harf olmaz)';return''}
 function clkOnTap(cur,t){return cur==1||cur==2?0:(t==1||t==2?t:0)}
 function hdrMode(onTab,v){if(!onTab)return 1;return v==1?2:v==2?1:0}
 const AMZ_MIN=1,AMZ_MAX=16;
@@ -149,6 +155,16 @@ function amViewStr(v,R){return JSON.stringify({R,z:+v.z.toFixed(3),ox:+v.ox.toFi
 function amViewLoad(str,R){let o;try{o=JSON.parse(str)}catch(e){return null}
  if(!o||typeof o!='object'||o.R!==R||![o.z,o.ox,o.oy].every(Number.isFinite)||o.z<AMZ_MIN||o.z>AMZ_MAX)return null;
  return amClamp({z:o.z,ox:o.ox,oy:o.oy},R)}
+// Sunucu hata yanıtındaki "field" -> sayfadaki kutu kimliği (satGrp: ilk grup kutusu)
+function fieldId(k){return k=='satGrp'?'s_sg0':k=='newpass'?'p_new':'s_'+k}
+// Yedek dosya adı: telsiz-panosu-yedek-YYYYMMDD-HHMM.json (yerel saat; ep: UTC sn, off: dk)
+function bkName(ep,off){const d=new Date((ep+off*60)*1000),p=n=>String(n).padStart(2,'0');
+ return 'telsiz-panosu-yedek-'+d.getUTCFullYear()+p(d.getUTCMonth()+1)+p(d.getUTCDate())+'-'+p(d.getUTCHours())+p(d.getUTCMinutes())+'.json'}
+// Yüklenecek dosyanın ön denetimi (sunucu da denetler): metin -> '' ya da hata
+// Açılış zamanı: t (UTC sn) 0 ise "saat yok"; değilse yerel "GG.AA.YYYY SS:DD"
+function rstTime(t,off){if(!t)return'saat yok';const d=new Date((t+off*60)*1000),p=n=>String(n).padStart(2,'0');return p(d.getUTCDate())+'.'+p(d.getUTCMonth()+1)+'.'+d.getUTCFullYear()+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes())}
+function bkCheck(t){if(!t)return'Dosya boş';if(t.length>8192)return'Dosya çok büyük (en çok 8 KB)';let o;try{o=JSON.parse(t)}catch(e){return'Dosya JSON değil'}
+ if(!o||typeof o!='object'||Array.isArray(o))return'Dosya JSON nesnesi değil';if(o.app!=null&&o.app!=='telsiz-panosu')return'Bu dosya Telsiz Panosu yedeği değil';if(o.ver!==1)return'Yedek sürümü desteklenmiyor';return''}
 /*SAF-SON*/
 // Şifre: sorulduğu yerde modal pencere; doğruysa bu sekmenin oturum belleğinde
 // (sessionStorage) kalır, localStorage'a YAZILMAZ. 401 gelirse silinip yeniden sorulur.
@@ -160,15 +176,22 @@ function askPw(err){if(pwWait)return pwWait;
   $('pwmOk').onclick=()=>{if(i.value)done(i.value);else e.textContent='Şifre boş olamaz'};$('pwmNo').onclick=()=>done(null);
   i.onkeydown=k=>{if(k.key=='Enter')$('pwmOk').onclick();else if(k.key=='Escape')done(null)}});
  return pwWait}
-// Yetkili POST. opt.pw verilirse (Şifre bölümü: mevcut şifre) modal açılmaz, 401'de {auth:1} fırlatır.
-async function post(u,data,opt){opt=opt||{};let err='';
- for(;;){let pw=opt.pw!=null?opt.pw:PW;
-  if(pw==null){pw=await askPw(err);if(pw==null){msg('İptal edildi: şifre girilmedi');throw 0}}
-  const r=await fetch(u,{method:'POST',headers:{'Authorization':'Basic '+b64('admin:'+pw),'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)});
+// Yetkili istek. Önce eldeki şifreyle (yoksa şifresiz) dener; sunucu 401 dönerse
+// pencere açılır. Şifre boşken (madde 42) sunucu 401 dönmez: pencere hiç açılmaz.
+// opt.pw verilirse (Şifre bölümü: mevcut şifre) pencere açılmaz, 401'de {auth:1} fırlatır.
+// opt.m: yöntem (varsayılan POST), opt.body/opt.ct: ham gövde ve türü.
+async function areq(u,opt){opt=opt||{};let err='',pw=opt.pw!=null?opt.pw:PW;
+ for(;;){const h={'Content-Type':opt.ct||'application/x-www-form-urlencoded'};if(pw!=null&&pw!=='')h.Authorization='Basic '+b64('admin:'+pw);
+  const r=await fetch(u,{method:opt.m||'POST',headers:h,body:opt.body,cache:'no-store'});
   const j=await r.json().catch(()=>({error:'yanıt okunamadı'}));
-  if(r.status==401){if(opt.pw!=null)throw{auth:1};pwSet(null);err='Şifre yanlış, yeniden deneyin';continue}
-  if(opt.pw==null&&PW!==pw)pwSet(pw);
-  if(!r.ok){msg('Hata: '+(j.error||r.status));throw 0}return j}}
+  if(r.status==401){if(opt.pw!=null)throw{auth:1};if(pw!=null){pwSet(null);err='Şifre yanlış, yeniden deneyin'}
+   pw=await askPw(err);if(pw==null){msg('İptal edildi: şifre girilmedi');throw 0}continue}
+  if(opt.pw==null&&pw!=null&&PW!==pw)pwSet(pw);
+  if(!r.ok){msg('Hata: '+(j.error||r.status));if(j.field)markField(j.field);throw 0}return j}}
+function post(u,data,opt){return areq(u,Object.assign({},opt,{body:new URLSearchParams(data)}))}
+// Madde 31: hatalı alanı işaretle, görünür yere kaydır ve odakla (sonraki Kaydet'te temizlenir)
+function markField(k){document.querySelectorAll('.bad').forEach(e=>e.classList.remove('bad'));const e=k&&$(fieldId(k));if(!e)return;e.classList.add('bad');e.scrollIntoView({block:'center'});e.focus()}
+function bad(k,t){msg(t);markField(k)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button,section').forEach(e=>e.classList.remove('on'));b.classList.add('on');$(b.dataset.t).classList.add('on');refreshTab()});
 const days=['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
 function fmt(d){return d.toISOString().substr(11,8)}
@@ -187,7 +210,7 @@ $('tU').onclick=()=>clkTap(1);$('tL').onclick=()=>clkTap(2);
 async function loadState(){try{st=await get('/api/state');clockOff=st.epoch*1000-Date.now();tzOff=st.tzOffsetMin;tzS=st.tzShort||'Local';$('tzl').textContent=st.tzLabel;if(st.clockView!=null&&st.clockView!=clkView){clkView=st.clockView;clkApply()}
  $('hcall').textContent=st.call+'  '+st.loc;$('hst').textContent='Wi-Fi: '+st.wifi.stateText+(st.wifi.ssid?' ('+st.wifi.ssid+', '+st.wifi.rssi+' dBm)':'')+' · DXC: '+st.cluster.stateText+(st.screenOn===false?' · Ekran kapalı':'');if($('scr'))$('scr').textContent=st.screenOn?'açık':'kapalı (ekran koruyucu)';
  const b=st.battery||{};const bt=b.enabled?(b.pct==null?'Pil: --':'Pil: %'+b.pct)+' ('+(b.mv/1000).toFixed(2)+' V, '+b.statusText+')':'';if(bt)$('hst').textContent+=' · '+bt;if($('batv'))$('batv').textContent=bt||'Ölçüm kapalı';
- $('sys').innerHTML='IP: '+esc(st.wifi.ip)+' · Çalışma: '+Math.floor(st.uptime/3600)+' sa '+Math.floor(st.uptime%3600/60)+' dk<br>Boş dahili RAM: '+Math.round(st.heapInt/1024)+' KB (en düşük '+Math.round(st.heapIntMin/1024)+' KB) · PSRAM: '+Math.round(st.psram/1024)+' KB'}catch(e){$('hst').textContent='Bağlantı yok'}}
+ $('sys').innerHTML='IP: '+esc(st.wifi.ip)+' · Çalışma: '+Math.floor(st.uptime/3600)+' sa '+Math.floor(st.uptime%3600/60)+' dk<br>Boş dahili RAM: '+Math.round(st.heapInt/1024)+' KB (en düşük '+Math.round(st.heapIntMin/1024)+' KB) · PSRAM: '+Math.round(st.psram/1024)+' KB<br>Son açılış: '+(st.resetFault?'<span style="color:var(--poor)">'+esc(st.resetReason)+'</span>':esc(st.resetReason));authVis()}catch(e){$('hst').textContent='Bağlantı yok'}}
 const WXC=['#8b98a5','#f2c94c','#c9d6a3','#9aa7b4','#b0a999','#81d4fa','#4fa3f7','#e6edf3','#b388ff'];
 const u8len=s=>new TextEncoder().encode(s).length;
 async function loadWeather(){const w=await get('/api/weather');const r=x=>x==null?'-':Math.round(x);
@@ -245,6 +268,7 @@ async function loadSettings(){const s=await get('/api/settings');['call','loc','
  ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge','aprsWl','nfQS','nfQE'].forEach(k=>$('s_'+k).value=s[k]);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>$('s_'+k).checked=s[k]);$('s_catBaud').value=String(s.catBaud);
  $('catst').textContent='Durum: '+(s.catState||'-')+(s.catHz?' · '+(s.catHz/1e6).toFixed(6).replace(/(\.\d{3})(\d{3})$/,'$1.$2')+' MHz '+s.catMode:'')+(s.catId?' · ID '+String(s.catId).padStart(3,'0'):'')+' · Yalnız okuma + FA/MD; yayına geçirme komutu gönderilmez. QSY yalnız ekranda (DX spotuna dokun, onayla).';
  $('s_bright').min=s.brightMin;$('s_bright').value=s.bright;brVis();
+ $('rstl').innerHTML=(s.resetLog||[]).map((r,i)=>'<div>'+(i?'':'<b>')+esc(rstTime(r.t,tzOff))+(r.t?' '+tzS:'')+' · '+(r.fault?'<span style="color:var(--poor)">'+esc(r.text)+'</span>':esc(r.text))+(i?'':'</b> (bu açılış)')+'</div>').join('')||'Kayıt yok';
  const w=await get('/api/wifi');$('wcon').textContent=(w.connected?'Bağlı: '+w.connected:'Bağlı değil')+' · kayıtlı '+w.nets.length+'/'+(w.max||10)+' (dolunca en eski çıkar)';
  $('wl').innerHTML=w.nets.map(n=>'<tr><td>'+esc(n.ssid)+(n.ssid==w.connected?' <span class="ac">(bağlı)</span>':'')+'</td><td>'+(n.rssi==null?'görülmedi':n.rssi+' dBm')+'</td><td><button class="b red" data-s="'+esc(n.ssid)+'">Sil</button></td></tr>').join('')||'<tr><td colspan=3 class="dim">Kayıtlı ağ yok</td></tr>';
  $('wl').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(!confirm('"'+b.dataset.s+'" silinsin mi?'))return;try{await post('/api/wifi/delete',{ssid:b.dataset.s});msg('Silindi');loadSettings()}catch(e){}})}
@@ -256,15 +280,27 @@ $('saveS').onclick=async()=>{const d={call:$('s_call').value,loc:$('s_loc').valu
  let sg=0;for(let g=0;g<4;g++)if($('s_sg'+g)&&$('s_sg'+g).checked)sg|=1<<g;d.satGrp=sg;
  ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge'].forEach(k=>d[k]=$('s_'+k).value);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>d[k]=$('s_'+k).checked?1:0);d.catBaud=$('s_catBaud').value;
  d.aprsWl=$('s_aprsWl').value.trim().toUpperCase();d.nfQS=$('s_nfQS').value||'23:00';d.nfQE=$('s_nfQE').value||'07:00';
- if(!/^[A-Z0-9\/\-, ]{0,63}$/.test(d.aprsWl)){msg('İzleme listesi: en çok 63 karakter, A-Z 0-9 - / , boşluk');return}
- if(u8len(d.opname)>40){msg('Ad soyad en çok 40 bayt (Türkçe harf 2 bayt)');return}if(d.opmail&&(!/^[^@\s]+@[^@\s]+$/.test(d.opmail)||u8len(d.opmail)>64)){msg('E-posta geçersiz');return}
- if(!/^[A-Za-z0-9\/-]{3,15}$/.test(d.call.trim())){msg('Çağrı işareti: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)');return}
+ markField(null);if(!/^[A-Z0-9\/\-, ]{0,63}$/.test(d.aprsWl)){bad('aprsWl','İzlenen çağrılar: en çok 63 karakter, A-Z 0-9 - / , boşluk');return}
+ if(u8len(d.opname)>40){bad('opname','Ad Soyad: en çok 40 bayt (Türkçe harf 2 bayt)');return}if(d.opmail&&(!/^[^@\s]+@[^@\s]+$/.test(d.opmail)||u8len(d.opmail)>64)){bad('opmail','E-posta: geçersiz (içinde @ olmalı, boşluk olmamalı, en çok 64 bayt)');return}
+ if(!/^[A-Za-z0-9\/-]{3,15}$/.test(d.call.trim())){bad('call','Çağrı işareti: 3-15 karakter, yalnız A-Z 0-9 / - (Türkçe harf olmaz)');return}
  try{await post('/api/settings',d);msg('Kaydedildi');loadState()}catch(e){}};
 // Şifre bölümü: mevcut şifreyle doğrulanır (modal açılmaz); başarılıysa yeni şifre oturumda saklanır
-$('p_upd').onclick=async()=>{const c=$('p_cur').value,n=$('p_new').value,n2=$('p_new2').value;
- if(!c){msg('Mevcut şifreyi girin');return}const e=pwCheck(n,n2);if(e){msg(e);return}
- try{await post('/api/settings',{newpass:n},{pw:c});pwSet(n);['p_cur','p_new','p_new2'].forEach(i=>$(i).value='');msg('Şifre güncellendi')}catch(x){if(x&&x.auth)msg('Mevcut şifre yanlış')}};
+// Şifre boşken (st.authOn false) mevcut şifre istenmez. Boş yeni şifre = kaldır (onaylı).
+$('p_upd').onclick=async()=>{const c=$('p_cur').value,n=$('p_new').value,n2=$('p_new2').value,on=!st||st.authOn!==false;
+ if(on&&!c){msg('Mevcut şifreyi girin');return}const e=pwCheck(n,n2);if(e){msg(e);return}
+ if(n===''){if(!on){msg('Şifre zaten boş');return}if(!confirm('Şifre kaldırılacak; aynı ağdaki herkes ayarları değiştirebilir. Yedekten yükleme kapanır. Devam edilsin mi?'))return}
+ try{await post('/api/settings',{newpass:n},on?{pw:c}:{});pwSet(n===''?null:n);['p_cur','p_new','p_new2'].forEach(i=>$(i).value='');msg(n===''?'Şifre kaldırıldı: panel artık şifre sormaz':'Şifre güncellendi');loadState()}catch(x){if(x&&x.auth)msg('Mevcut şifre yanlış')}};
 $('p_forget').onclick=()=>{pwSet(null);msg('Bu sekmedeki şifre unutuldu; sonraki işlemde yeniden sorulur')};
+// Ayar yedeği (madde 39): indirme yetkili GET (şifre boşsa serbest); yükleme yalnız şifre tanımlıyken
+$('bkDown').onclick=async()=>{try{const j=await areq('/api/backup',{m:'GET'});const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));a.download=bkName(st?st.epoch:Math.floor(Date.now()/1000),tzOff);
+ document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);$('bkSt').textContent='Yedek indirildi'}catch(e){}};
+$('bkUp').onclick=async()=>{if(st&&st.authOn===false){msg('Önce bir web şifresi tanımlayın');return}const f=$('bkFile').files[0];if(!f){msg('Önce bir yedek dosyası seçin');return}
+ const t=await f.text().catch(()=>''),e=bkCheck(t);if(e){msg(e);return}
+ if(!confirm('Ayarlar yedekteki değerlerle değiştirilecek (şifre ve Wi-Fi ağları değişmez). Devam edilsin mi?'))return;
+ try{const j=await areq('/api/restore',{body:t,ct:'application/json'});$('bkSt').textContent='Yüklendi: '+j.applied+' alan';msg('Yedek yüklendi');loadSettings().catch(()=>{});loadState()}catch(x){}};
+function authVis(){const on=!st||st.authOn!==false;$('p_st').textContent=on?'Şifre tanımlı: ayar değiştiren işlemler şifre ister.':'Şifre YOK: panel şifre sormuyor, aynı ağdaki herkes ayar değiştirebilir. Yedekten yükleme kapalı (açmak için şifre tanımlayın).';
+ $('bkUp').disabled=!on;$('p_cur').disabled=!on}
 // Wi-Fi tarama: cihaz Wi-Fi görevinde asenkron tarar, sayfa ~1 sn'de bir yoklar
 const rssiBar=r=>r>=-55?'▂▄▆█':r>=-67?'▂▄▆':r>=-78?'▂▄':'▂';
 function wsShow(j){const ns=j.nets||[];$('wsw').hidden=false;

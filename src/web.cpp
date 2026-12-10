@@ -36,6 +36,8 @@
 #include "aprs_is.h"
 #include "aprsmap.h"
 #include "net.h"
+#include "webcfg.h"
+#include "reset_log.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -81,11 +83,25 @@ static void sendErr(int code, const char *msg) {
 // Ayar değiştiren istekler: HTTP Basic (kullanıcı "admin"). Tarayıcının kendi
 // şifre kutusunu açmaması için WWW-Authenticate başlığı gönderilmez; sayfa
 // şifreyi kendisi sorar.
+// Madde 42 (2026-12-10): şifre BOŞSA denetim atlanır (panel şifre sormaz).
 static bool checkAuth() {
     Settings s = settingsGet();
+    if (!wcAuthRequired(s.webPass)) return true;
     if (s_srv->authenticate("admin", s.webPass)) return true;
     sendErr(401, "şifre gerekli ya da yanlış");
     return false;
+}
+
+// "Tehlikeli" işlemler: yedekten geri yükleme (madde 39) ve ileride Wi-Fi ile
+// yazılım güncelleme (OTA, madde 38). Şifre BOŞKEN kapalıdır (403); doluysa
+// normal Basic Auth. OTA eklenirken AYNI denetim kullanılmalı.
+static bool webAuthRequiredForDanger() {
+    Settings s = settingsGet();
+    if (!wcDangerAllowed(s.webPass)) {
+        sendErr(403, "Önce bir web şifresi tanımlayın (şifre boşken bu işlem kapalı)");
+        return false;
+    }
+    return checkAuth();
 }
 
 static String argStr(const char *name) { return s_srv->hasArg(name) ? s_srv->arg(name) : String(); }
@@ -179,6 +195,9 @@ static void hState() {
     jwKInt(w, "uptime", (long)(millis() / 1000));
     jwKBool(w, "screenOn", !g_screenOff);        // ekran koruyucu arka ışığı kapattı mı
     jwKInt(w, "clockView", s.clockView);         // SAAT: 0 iki saat, 1 yalnız UTC, 2 yalnız yerel (cihazla ortak)
+    jwKBool(w, "authOn", wcAuthRequired(s.webPass));   // şifre tanımlı mı (şifrenin kendisi ASLA gönderilmez)
+    jwKStr(w, "resetReason", rrText(resetReasonNow()));  // bu açılışın nedeni (madde 37)
+    jwKBool(w, "resetFault", rrIsFault(resetReasonNow()));
     // Veri sürümleri: sayfa yalnız değişen veriyi yeniden çeker (titremeyi azaltmak için az istek)
     jwKey(w, "ver");
     jwObjOpen(w);
@@ -600,10 +619,26 @@ static bool parseUIntRange(String v, long long lo, long long hi, long long *out)
 }
 
 static void hSettingsGet() {
+    Settings s = settingsGet();
     JsonW w;
     jwInit(w, s_json, JSON_CAP);
     jwObjOpen(w);
-    putSettings(w, settingsGet());
+    putSettings(w, s);
+    jwKBool(w, "authOn", wcAuthRequired(s.webPass));
+    // Son 5 açılış (madde 37): en yeni ilk; t = 0 -> "saat yok"
+    RrLog rl;
+    resetLogCopy(rl);
+    jwKey(w, "resetLog");
+    jwArrOpen(w);
+    for (int i = 0; i < rl.n && i < RR_MAX; i++) {
+        jwObjOpen(w);
+        jwKInt(w, "code", rl.e[i].reason);
+        jwKStr(w, "text", rrText(rl.e[i].reason));
+        jwKNum(w, "t", (double)rl.e[i].epoch, 0);
+        jwKBool(w, "fault", rrIsFault(rl.e[i].reason));
+        jwObjClose(w);
+    }
+    jwArrClose(w);
     jwObjClose(w);
     sendJson(w);
 }
@@ -616,179 +651,188 @@ static bool parseOnOff(String v, bool *out) {
     return false;
 }
 
+// ---------------------------------------------------------------------
+//  Ayar alanları tablosu (madde 31 + 39, 2026-12-10)
+//  Hem POST /api/settings hem POST /api/restore aynı doğrulayıcıdan
+//  (applyField) geçer. Hata iletisi alanın adıyla başlar; yanıtta "field"
+//  anahtarı sayfanın o kutuyu işaretleyip odaklaması içindir.
+//  emptyOk: boş değer anlamlı (temizle). Değilse boş değer "gönderilmedi" sayılır.
+//  backup : yedek dosyasına girer (şifre/passcode/Wi-Fi ASLA girmez).
+// ---------------------------------------------------------------------
+struct SetField { const char *key; const char *label; bool emptyOk; bool backup; };
+static const SetField SET_FIELDS[] = {
+    {"call", "Çağrı işareti", false, true},      {"loc", "Lokatör", false, true},
+    {"chost", "Cluster sunucusu", false, true},  {"cport", "Cluster portu", false, true},
+    {"clog", "Cluster girişi", false, true},     {"opname", "Ad Soyad", true, true},
+    {"opmail", "E-posta", true, true},           {"anOn", "Otomatik gezinme", false, true},
+    {"anSec", "Gezinme süresi", false, true},    {"bright", "Ekran parlaklığı", false, true},
+    {"ssMin", "Ekran koruyucu süresi", false, true}, {"batOn", "Pil ölçümü", false, true},
+    {"ntOn", "Gece kapat", false, true},         {"ntStart", "Gece başlangıcı", false, true},
+    {"ntEnd", "Gece bitişi", false, true},       {"gmMin", "Harita yenileme", false, true},
+    {"satGrp", "Uydu grupları", false, true},    {"satOn", "Uydu seçimi", false, true},
+    {"satRem", "Uydu hatırlatmaları", false, true}, {"satEl", "En düşük tepe açısı", false, true},
+    {"satRmin", "Hatırlatma süresi", false, true}, {"aprsOn", "APRS-IS", false, true},
+    {"aprsRad", "APRS yarıçapı", false, true},   {"aprsAl", "Yaklaşma alarmı", false, true},
+    {"aprsCd", "Tekrar alarm bekleme", false, true}, {"aprsAge", "Listeden düşme", false, true},
+    {"aprsMov", "Alarm yalnız hareket edenler", false, true}, {"aprsXs", "Kendi çağrımı hariç tut", false, true},
+    {"aprsWl", "İzlenen çağrılar", true, true},  {"nfQOn", "Gece sessiz", false, true},
+    {"nfQS", "Sessiz başlangıcı", false, true},  {"nfQE", "Sessiz bitişi", false, true},
+    {"nfBlink", "Şerit yanıp sönsün", false, true}, {"catOn", "CAT", false, true},
+    {"catBaud", "CAT hızı", false, true},        {"catWarn", "Bant dışı QSY uyarısı", false, true},
+    {"clockView", "Saat görünümü", false, true},
+    {"newpass", "Yeni şifre", true, false},      // yalnız POST /api/settings; yedekte YOK
+};
+static const int SET_FIELD_COUNT = (int)(sizeof(SET_FIELDS) / sizeof(SET_FIELDS[0]));
+
+static const SetField *findField(const char *key) {
+    for (int i = 0; i < SET_FIELD_COUNT; i++)
+        if (!strcmp(SET_FIELDS[i].key, key)) return &SET_FIELDS[i];
+    return nullptr;
+}
+
+// Tek alanı doğrula ve s'ye yaz. Dönen: nullptr = tamam, aksi hâlde hata
+// iletisi (alan adı OLMADAN; çağıran "Etiket: ileti" diye birleştirir).
+static const char *applyField(Settings &s, const SetField &f, String v) {
+    const char *k = f.key;
+    if (!f.emptyOk && v.length() == 0) return nullptr;    // gönderilmedi sayılır
+    long long n;
+    const long long satAll = SAT_COUNT >= 32 ? 0xFFFFFFFFLL : ((1LL << SAT_COUNT) - 1);
+    if (!strcmp(k, "call")) {
+        v.trim(); v.toUpperCase();
+        if (!callValid(v.c_str())) return "geçersiz (3-15 karakter: A-Z 0-9 / -; Türkçe harf olmaz)";
+        strlcpy(s.callsign, v.c_str(), sizeof(s.callsign));
+    } else if (!strcmp(k, "loc")) {
+        v.trim(); v.toUpperCase();
+        if (!locValid(v.c_str())) return "geçersiz (4 ya da 6 karakter, ör. KN40GX)";
+        strlcpy(s.locator, v.c_str(), sizeof(s.locator));
+    } else if (!strcmp(k, "chost")) {
+        v.trim();
+        if (!hostValid(v.c_str())) return "geçersiz (3-63 karakter: harf, rakam, . -)";
+        strlcpy(s.clusterHost, v.c_str(), sizeof(s.clusterHost));
+    } else if (!strcmp(k, "cport")) {
+        if (!parseUIntRange(v, 1, 65535, &n)) return "1-65535 olmalı";
+        s.clusterPort = (uint16_t)n;
+    } else if (!strcmp(k, "clog")) {
+        v.trim(); v.toUpperCase();
+        if (!callValid(v.c_str())) return "geçersiz (3-15 karakter: A-Z 0-9 / -)";
+        strlcpy(s.clusterLogin, v.c_str(), sizeof(s.clusterLogin));
+    } else if (!strcmp(k, "opname")) {           // boş = temizle
+        char tmp[OP_NAME_MAX * 2 + 8];
+        if (v.length() > OP_NAME_MAX * 2) return "en çok 40 bayt olmalı";
+        opClean(v.c_str(), tmp, sizeof(tmp));
+        if (!opNameValid(tmp)) return "en çok 40 bayt olmalı (Türkçe harf 2 bayt)";
+        strlcpy(s.opName, tmp, sizeof(s.opName));
+    } else if (!strcmp(k, "opmail")) {
+        char tmp[OP_EMAIL_MAX * 2 + 8];
+        if (v.length() > OP_EMAIL_MAX * 2) return "en çok 64 bayt olmalı";
+        opClean(v.c_str(), tmp, sizeof(tmp));
+        if (!opEmailValid(tmp)) return "geçersiz (içinde @ olmalı, boşluk olmamalı, en çok 64 bayt)";
+        strlcpy(s.opEmail, tmp, sizeof(s.opEmail));
+    } else if (!strcmp(k, "anOn")) {
+        s.autoNavOn = (v == "1" || v == "true" || v == "on");
+    } else if (!strcmp(k, "anSec")) {
+        s.autoNavSec = anClampSec((int)v.toInt());
+    } else if (!strcmp(k, "bright")) {
+        if (!parseUIntRange(v, 0, 999, &n)) return "30-100 arası bir sayı olmalı";
+        s.brightPct = dimClampPct((int)n);
+    } else if (!strcmp(k, "ssMin")) {
+        if (!parseUIntRange(v, 0, SS_MAX_MIN, &n)) return "0-60 dk olmalı";
+        s.ssMin = ssClampMin((int)n);
+    } else if (!strcmp(k, "batOn")) {
+        if (!parseOnOff(v, &s.batOn)) return "0/1, true/false ya da on/off olmalı";
+    } else if (!strcmp(k, "ntOn")) {
+        if (!parseOnOff(v, &s.ntOn)) return "0/1, true/false ya da on/off olmalı";
+    } else if (!strcmp(k, "ntStart") || !strcmp(k, "ntEnd") || !strcmp(k, "nfQS") || !strcmp(k, "nfQE")) {
+        int m = ssParseHHMM(v.c_str());
+        if (m < 0) return "SS:DD olmalı (ör. 23:00)";
+        if (!strcmp(k, "ntStart"))    s.ntStart = (uint16_t)m;
+        else if (!strcmp(k, "ntEnd")) s.ntEnd = (uint16_t)m;
+        else if (!strcmp(k, "nfQS"))  s.nfQS = (uint16_t)m;
+        else                          s.nfQE = (uint16_t)m;
+    } else if (!strcmp(k, "gmMin")) {
+        if (!parseUIntRange(v, GM_MIN_MIN, GM_MAX_MIN, &n)) return "1-30 dk olmalı";
+        s.gmMin = (uint8_t)n;
+    } else if (!strcmp(k, "satGrp")) {
+        if (!parseUIntRange(v, 0, 15, &n)) return "0-15 (grup bit maskesi) olmalı";
+        s.satGrp = (uint8_t)n;
+    } else if (!strcmp(k, "satOn")) {
+        if (!parseUIntRange(v, 0, satAll, &n)) return "uydu bit maskesi (katalog sırası) olmalı";
+        s.satOn = (uint32_t)n;
+    } else if (!strcmp(k, "satRem")) {
+        if (!parseUIntRange(v, 0, satAll, &n)) return "uydu bit maskesi olmalı";
+        s.satRem = (uint32_t)n;
+    } else if (!strcmp(k, "satEl")) {
+        if (!parseUIntRange(v, SP_EL_MIN, SP_EL_MAX, &n)) return "0-60° olmalı";
+        s.satEl = (uint8_t)n;
+    } else if (!strcmp(k, "satRmin")) {
+        if (!parseUIntRange(v, SP_REM_MIN, SP_REM_MAX, &n)) return "1-60 dk önce olmalı";
+        s.satRmin = (uint8_t)n;
+    } else if (!strcmp(k, "aprsOn")) {
+        if (!parseOnOff(v, &s.aprsOn)) return "0/1, true/false ya da on/off olmalı";
+    } else if (!strcmp(k, "aprsRad")) {
+        if (!parseUIntRange(v, APRS_RAD_MIN, APRS_RAD_MAX, &n)) return "5-500 km olmalı";
+        s.aprsRad = (uint16_t)n;
+    } else if (!strcmp(k, "aprsAl")) {
+        if (!parseUIntRange(v, 0, APRS_AL_MAX, &n)) return "0 (kapalı)-100 km olmalı";
+        s.aprsAl = (uint16_t)n;
+    } else if (!strcmp(k, "aprsCd")) {
+        if (!parseUIntRange(v, APRS_CD_MIN, APRS_CD_MAX, &n)) return "1-240 dk olmalı";
+        s.aprsCd = (uint16_t)n;
+    } else if (!strcmp(k, "aprsAge")) {
+        if (!parseUIntRange(v, APRS_AGE_MIN, APRS_AGE_MAX, &n)) return "10-180 dk olmalı";
+        s.aprsAge = (uint8_t)n;
+    } else if (!strcmp(k, "aprsMov")) {
+        if (!parseOnOff(v, &s.aprsMov)) return "0/1 olmalı";
+    } else if (!strcmp(k, "aprsXs")) {
+        if (!parseOnOff(v, &s.aprsXs)) return "0/1 olmalı";
+    } else if (!strcmp(k, "aprsWl")) {           // boş = izleme listesi yok (hepsi)
+        v.trim(); v.toUpperCase();
+        if (!aprsWatchListValid(v.c_str())) return "en çok 63 karakter: A-Z 0-9 - / , boşluk";
+        strlcpy(s.aprsWl, v.c_str(), sizeof(s.aprsWl));
+    } else if (!strcmp(k, "nfQOn")) {
+        if (!parseOnOff(v, &s.nfQOn)) return "0/1 olmalı";
+    } else if (!strcmp(k, "nfBlink")) {
+        if (!parseOnOff(v, &s.nfBlink)) return "0/1 olmalı";
+    } else if (!strcmp(k, "catOn")) {
+        if (!parseOnOff(v, &s.catOn)) return "0/1 olmalı";
+    } else if (!strcmp(k, "catBaud")) {
+        if (!parseUIntRange(v, 1, 1000000, &n) || !catBaudValid((uint32_t)n))
+            return "4800, 9600, 19200, 38400, 57600 ya da 115200 olmalı";
+        s.catBaud = (uint32_t)n;
+    } else if (!strcmp(k, "catWarn")) {          // kapatma onayı sayfada (confirm)
+        if (!parseOnOff(v, &s.catWarn)) return "0/1 olmalı";
+    } else if (!strcmp(k, "clockView")) {        // SAAT sekmesinde saate tıklama (cihazla aynı ayar)
+        if (!parseUIntRange(v, 0, 2, &n)) return "0, 1 ya da 2 olmalı";
+        s.clockView = clkViewSanitize((int)n);
+    } else if (!strcmp(k, "newpass")) {          // madde 42: boş = şifreyi kaldır
+        if (!wcPassLenOk(v.length())) return "boş ya da 4-32 karakter olmalı";
+        if (v.length() && !asciiPrintable(v.c_str())) return "yalnız ASCII olmalı (Türkçe harf olmaz)";
+        strlcpy(s.webPass, v.c_str(), sizeof(s.webPass));
+    }
+    return nullptr;
+}
+
+// 400 + {"error":"Etiket: ileti","field":"anahtar"}
+static void sendFieldErr(const SetField &f, const char *msg) {
+    char m[160];
+    snprintf(m, sizeof(m), "%s: %s", f.label, msg);
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKStr(w, "error", m);
+    jwKStr(w, "field", f.key);
+    jwObjClose(w);
+    sendJson(w, 400);
+}
+
 static void hSettingsPost() {
     if (!checkAuth()) return;
     Settings s = settingsGet();
-    String v;
-    if ((v = argStr("call")).length()) {
-        v.trim(); v.toUpperCase();
-        if (!callValid(v.c_str())) { sendErr(400, "çağrı işareti geçersiz (3-15 karakter: A-Z 0-9 / -; Türkçe harf olmaz)"); return; }
-        strlcpy(s.callsign, v.c_str(), sizeof(s.callsign));
-    }
-    if ((v = argStr("loc")).length()) {
-        v.trim(); v.toUpperCase();
-        if (!locValid(v.c_str())) { sendErr(400, "lokatör geçersiz (4 ya da 6 karakter, ör. KN40GX)"); return; }
-        strlcpy(s.locator, v.c_str(), sizeof(s.locator));
-    }
-    if ((v = argStr("chost")).length()) {
-        v.trim();
-        if (!hostValid(v.c_str())) { sendErr(400, "cluster sunucusu geçersiz (3-63 karakter: harf, rakam, . -)"); return; }
-        strlcpy(s.clusterHost, v.c_str(), sizeof(s.clusterHost));
-    }
-    if ((v = argStr("cport")).length()) {
-        long p = v.toInt();
-        if (p < 1 || p > 65535) { sendErr(400, "port 1-65535 olmalı"); return; }
-        s.clusterPort = (uint16_t)p;
-    }
-    if ((v = argStr("clog")).length()) {
-        v.trim(); v.toUpperCase();
-        if (!callValid(v.c_str())) { sendErr(400, "cluster girişi geçersiz (3-15 karakter: A-Z 0-9 / -)"); return; }
-        strlcpy(s.clusterLogin, v.c_str(), sizeof(s.clusterLogin));
-    }
-    // Operatör bilgisi: alan gönderildiyse (boş = temizle) doğrula
-    if (s_srv->hasArg("opname")) {
-        char tmp[OP_NAME_MAX * 2 + 8];
-        String raw = s_srv->arg("opname");
-        if (raw.length() > OP_NAME_MAX * 2) { sendErr(400, "ad soyad en çok 40 bayt olmalı"); return; }
-        opClean(raw.c_str(), tmp, sizeof(tmp));
-        if (!opNameValid(tmp)) { sendErr(400, "ad soyad en çok 40 bayt olmalı (Türkçe harf 2 bayt)"); return; }
-        strlcpy(s.opName, tmp, sizeof(s.opName));
-    }
-    if (s_srv->hasArg("opmail")) {
-        char tmp[OP_EMAIL_MAX * 2 + 8];
-        String raw = s_srv->arg("opmail");
-        if (raw.length() > OP_EMAIL_MAX * 2) { sendErr(400, "e-posta en çok 64 bayt olmalı"); return; }
-        opClean(raw.c_str(), tmp, sizeof(tmp));
-        if (!opEmailValid(tmp)) { sendErr(400, "e-posta geçersiz (içinde @ olmalı, boşluk olmamalı, en çok 64 bayt)"); return; }
-        strlcpy(s.opEmail, tmp, sizeof(s.opEmail));
-    }
-    if ((v = argStr("anOn")).length()) s.autoNavOn = (v == "1" || v == "true" || v == "on");
-    if ((v = argStr("anSec")).length()) s.autoNavSec = anClampSec((int)v.toInt());
-    if ((v = argStr("bright")).length()) {
-        bool num = v.length() <= 3;
-        for (size_t i = 0; num && i < v.length(); ++i) num = isdigit((unsigned char)v[i]);
-        if (!num) { sendErr(400, "parlaklık 30-100 arası bir sayı olmalı"); return; }
-        s.brightPct = dimClampPct((int)v.toInt());
-    }
-    if ((v = argStr("ssMin")).length()) {
-        bool num = v.length() <= 3;
-        for (size_t i = 0; num && i < v.length(); ++i) num = isdigit((unsigned char)v[i]);
-        if (!num || v.toInt() > SS_MAX_MIN) { sendErr(400, "ekran koruyucu süresi 0-60 dk olmalı"); return; }
-        s.ssMin = ssClampMin((int)v.toInt());
-    }
-    if ((v = argStr("batOn")).length()) {
-        if (!parseOnOff(v, &s.batOn)) { sendErr(400, "batOn 0/1, true/false ya da on/off olmalı"); return; }
-    }
-    if ((v = argStr("ntOn")).length()) {
-        if (!parseOnOff(v, &s.ntOn)) { sendErr(400, "ntOn 0/1, true/false ya da on/off olmalı"); return; }
-    }
-    if ((v = argStr("ntStart")).length()) {
-        int m = ssParseHHMM(v.c_str());
-        if (m < 0) { sendErr(400, "gece başlangıcı SS:DD olmalı (ör. 23:00)"); return; }
-        s.ntStart = (uint16_t)m;
-    }
-    if ((v = argStr("ntEnd")).length()) {
-        int m = ssParseHHMM(v.c_str());
-        if (m < 0) { sendErr(400, "gece bitişi SS:DD olmalı (ör. 07:00)"); return; }
-        s.ntEnd = (uint16_t)m;
-    }
-    // ---- harita / uydu / APRS / bildirim ----
-    long long n;
-    const long long satAll = SAT_COUNT >= 32 ? 0xFFFFFFFFLL : ((1LL << SAT_COUNT) - 1);
-    if ((v = argStr("gmMin")).length()) {
-        if (!parseUIntRange(v, GM_MIN_MIN, GM_MAX_MIN, &n)) { sendErr(400, "harita yenileme 1-30 dk olmalı"); return; }
-        s.gmMin = (uint8_t)n;
-    }
-    if ((v = argStr("satGrp")).length()) {
-        if (!parseUIntRange(v, 0, 15, &n)) { sendErr(400, "satGrp 0-15 (grup bit maskesi) olmalı"); return; }
-        s.satGrp = (uint8_t)n;
-    }
-    if ((v = argStr("satOn")).length()) {
-        if (!parseUIntRange(v, 0, satAll, &n)) { sendErr(400, "satOn uydu bit maskesi (katalog sırası) olmalı"); return; }
-        s.satOn = (uint32_t)n;
-    }
-    if ((v = argStr("satRem")).length()) {
-        if (!parseUIntRange(v, 0, satAll, &n)) { sendErr(400, "satRem uydu bit maskesi olmalı"); return; }
-        s.satRem = (uint32_t)n;
-    }
-    if ((v = argStr("satEl")).length()) {
-        if (!parseUIntRange(v, SP_EL_MIN, SP_EL_MAX, &n)) { sendErr(400, "en düşük tepe açısı 0-60° olmalı"); return; }
-        s.satEl = (uint8_t)n;
-    }
-    if ((v = argStr("satRmin")).length()) {
-        if (!parseUIntRange(v, SP_REM_MIN, SP_REM_MAX, &n)) { sendErr(400, "hatırlatma 1-60 dk önce olmalı"); return; }
-        s.satRmin = (uint8_t)n;
-    }
-    if ((v = argStr("aprsOn")).length()) {
-        if (!parseOnOff(v, &s.aprsOn)) { sendErr(400, "aprsOn 0/1, true/false ya da on/off olmalı"); return; }
-    }
-    if ((v = argStr("aprsRad")).length()) {
-        if (!parseUIntRange(v, APRS_RAD_MIN, APRS_RAD_MAX, &n)) { sendErr(400, "APRS yarıçapı 5-500 km olmalı"); return; }
-        s.aprsRad = (uint16_t)n;
-    }
-    if ((v = argStr("aprsAl")).length()) {
-        if (!parseUIntRange(v, 0, APRS_AL_MAX, &n)) { sendErr(400, "yaklaşma alarmı 0 (kapalı)-100 km olmalı"); return; }
-        s.aprsAl = (uint16_t)n;
-    }
-    if ((v = argStr("aprsCd")).length()) {
-        if (!parseUIntRange(v, APRS_CD_MIN, APRS_CD_MAX, &n)) { sendErr(400, "alarm tekrar bekleme 1-240 dk olmalı"); return; }
-        s.aprsCd = (uint16_t)n;
-    }
-    if ((v = argStr("aprsAge")).length()) {
-        if (!parseUIntRange(v, APRS_AGE_MIN, APRS_AGE_MAX, &n)) { sendErr(400, "listeden düşme 10-180 dk olmalı"); return; }
-        s.aprsAge = (uint8_t)n;
-    }
-    if ((v = argStr("aprsMov")).length()) {
-        if (!parseOnOff(v, &s.aprsMov)) { sendErr(400, "aprsMov 0/1 olmalı"); return; }
-    }
-    if ((v = argStr("aprsXs")).length()) {
-        if (!parseOnOff(v, &s.aprsXs)) { sendErr(400, "aprsXs 0/1 olmalı"); return; }
-    }
-    if (s_srv->hasArg("aprsWl")) {             // boş = izleme listesi yok (hepsi)
-        String raw = s_srv->arg("aprsWl");
-        raw.trim(); raw.toUpperCase();
-        if (!aprsWatchListValid(raw.c_str())) { sendErr(400, "izleme listesi en çok 63 karakter: A-Z 0-9 - / , boşluk"); return; }
-        strlcpy(s.aprsWl, raw.c_str(), sizeof(s.aprsWl));
-    }
-    if ((v = argStr("nfQOn")).length()) {
-        if (!parseOnOff(v, &s.nfQOn)) { sendErr(400, "nfQOn 0/1 olmalı"); return; }
-    }
-    if ((v = argStr("nfQS")).length()) {
-        int m = ssParseHHMM(v.c_str());
-        if (m < 0) { sendErr(400, "sessiz başlangıcı SS:DD olmalı (ör. 23:00)"); return; }
-        s.nfQS = (uint16_t)m;
-    }
-    if ((v = argStr("nfQE")).length()) {
-        int m = ssParseHHMM(v.c_str());
-        if (m < 0) { sendErr(400, "sessiz bitişi SS:DD olmalı (ör. 07:00)"); return; }
-        s.nfQE = (uint16_t)m;
-    }
-    if ((v = argStr("nfBlink")).length()) {
-        if (!parseOnOff(v, &s.nfBlink)) { sendErr(400, "nfBlink 0/1 olmalı"); return; }
-    }
-    if ((v = argStr("catOn")).length()) {
-        if (!parseOnOff(v, &s.catOn)) { sendErr(400, "catOn 0/1 olmalı"); return; }
-    }
-    if ((v = argStr("catBaud")).length()) {
-        long long b;
-        if (!parseUIntRange(v, 1, 1000000, &b) || !catBaudValid((uint32_t)b)) {
-            sendErr(400, "catBaud 4800, 9600, 19200, 38400, 57600 ya da 115200 olmalı");
-            return;
-        }
-        s.catBaud = (uint32_t)b;
-    }
-    if ((v = argStr("catWarn")).length()) {   // kapatma onayı sayfada (confirm)
-        if (!parseOnOff(v, &s.catWarn)) { sendErr(400, "catWarn 0/1 olmalı"); return; }
-    }
-    if ((v = argStr("clockView")).length()) {   // SAAT sekmesinde saate tıklama (cihazdaki dokunmayla aynı ayar)
-        long long cv;
-        if (!parseUIntRange(v, 0, 2, &cv)) { sendErr(400, "clockView 0, 1 ya da 2 olmalı"); return; }
-        s.clockView = clkViewSanitize((int)cv);
-    }
-    if ((v = argStr("newpass")).length()) {
-        if (v.length() < 4 || v.length() >= sizeof(s.webPass)) { sendErr(400, "yeni şifre 4-32 karakter olmalı"); return; }
-        if (!asciiPrintable(v.c_str())) { sendErr(400, "şifre yalnız ASCII olmalı (Türkçe harf olmaz)"); return; }
-        strlcpy(s.webPass, v.c_str(), sizeof(s.webPass));
+    for (int i = 0; i < SET_FIELD_COUNT; i++) {        // tablo sırası = hata önceliği
+        const SetField &f = SET_FIELDS[i];
+        if (!s_srv->hasArg(f.key)) continue;
+        const char *e = applyField(s, f, s_srv->arg(f.key));
+        if (e) { sendFieldErr(f, e); return; }       // hiçbir şey kaydedilmez
     }
     settingsApply(s);
     Serial.println("[WEB] Ayarlar kaydedildi");
@@ -797,6 +841,129 @@ static void hSettingsPost() {
     jwObjOpen(w);
     jwKBool(w, "ok", true);
     putSettings(w, s);
+    jwObjClose(w);
+    sendJson(w);
+}
+
+// ---------------------------------------------------------------------
+//  Ayar yedeği (madde 39, 2026-12-10)
+//  GET  /api/backup : yetkili (şifre boşsa serbest). Düz JSON; HİÇBİR şifre,
+//                     APRS passcode, Wi-Fi ağ adı ya da şifresi girmez.
+//  POST /api/restore: gövde = yedek JSON. Şifre BOŞKEN reddedilir (403).
+//                     Her alan applyField'dan geçer; bilinmeyen alan yok
+//                     sayılır; "ver" denetlenir; biri hatalıysa hiçbiri yazılmaz.
+// ---------------------------------------------------------------------
+#define BACKUP_APP "telsiz-panosu"
+#define BACKUP_VER 1
+#define RESTORE_MAX 8192
+
+static void putBackup(JsonW &w, const Settings &s) {
+    char hm[6];
+    jwKStr(w, "app", BACKUP_APP);
+    jwKInt(w, "ver", BACKUP_VER);
+    jwKInt(w, "saved", g_timeSynced ? (long)time(nullptr) : 0);   // bilgi; geri yüklemede okunmaz
+    jwKStr(w, "call", s.callsign);
+    jwKStr(w, "loc", s.locator);
+    jwKStr(w, "chost", s.clusterHost);
+    jwKInt(w, "cport", s.clusterPort);
+    jwKStr(w, "clog", s.clusterLogin);
+    jwKStr(w, "opname", s.opName);
+    jwKStr(w, "opmail", s.opEmail);
+    jwKBool(w, "anOn", s.autoNavOn);
+    jwKInt(w, "anSec", s.autoNavSec);
+    jwKInt(w, "bright", s.brightPct);
+    jwKInt(w, "ssMin", s.ssMin);
+    jwKBool(w, "batOn", s.batOn);
+    jwKBool(w, "ntOn", s.ntOn);
+    snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.ntStart / 60), (unsigned)(s.ntStart % 60));
+    jwKStr(w, "ntStart", hm);
+    snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.ntEnd / 60), (unsigned)(s.ntEnd % 60));
+    jwKStr(w, "ntEnd", hm);
+    jwKInt(w, "gmMin", s.gmMin);
+    jwKInt(w, "satGrp", s.satGrp);
+    jwKNum(w, "satOn", (double)s.satOn, 0);      // uint32: long'a sığmayabilir
+    jwKNum(w, "satRem", (double)s.satRem, 0);
+    jwKInt(w, "satEl", s.satEl);
+    jwKInt(w, "satRmin", s.satRmin);
+    jwKBool(w, "aprsOn", s.aprsOn);
+    jwKInt(w, "aprsRad", s.aprsRad);
+    jwKInt(w, "aprsAl", s.aprsAl);
+    jwKInt(w, "aprsCd", s.aprsCd);
+    jwKInt(w, "aprsAge", s.aprsAge);
+    jwKBool(w, "aprsMov", s.aprsMov);
+    jwKBool(w, "aprsXs", s.aprsXs);
+    jwKStr(w, "aprsWl", s.aprsWl);
+    jwKBool(w, "nfQOn", s.nfQOn);
+    snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.nfQS / 60), (unsigned)(s.nfQS % 60));
+    jwKStr(w, "nfQS", hm);
+    snprintf(hm, sizeof(hm), "%02u:%02u", (unsigned)(s.nfQE / 60), (unsigned)(s.nfQE % 60));
+    jwKStr(w, "nfQE", hm);
+    jwKBool(w, "nfBlink", s.nfBlink);
+    jwKBool(w, "catOn", s.catOn);
+    jwKInt(w, "catBaud", (long)s.catBaud);
+    jwKBool(w, "catWarn", s.catWarn);
+    jwKInt(w, "clockView", s.clockView);
+}
+
+static void hBackup() {
+    if (!checkAuth()) return;
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    putBackup(w, settingsGet());
+    jwObjClose(w);
+    s_srv->sendHeader("Content-Disposition", "attachment; filename=\"telsiz-panosu-yedek.json\"");
+    sendJson(w);
+}
+
+struct RestoreCtx {
+    Settings *s;
+    bool verOk, appOk, haveVer, haveApp;
+    const SetField *errField;
+    const char *errMsg;
+    int applied;
+};
+
+static bool restoreScanCb(const char *key, const char *val, bool isStr, void *c) {
+    RestoreCtx &r = *(RestoreCtx *)c;
+    if (!strcmp(key, "ver"))      { r.haveVer = true; r.verOk = !isStr && atoi(val) == BACKUP_VER && strlen(val) <= 3; }
+    else if (!strcmp(key, "app")) { r.haveApp = true; r.appOk = isStr && !strcmp(val, BACKUP_APP); }
+    return true;
+}
+
+static bool restoreApplyCb(const char *key, const char *val, bool, void *c) {
+    RestoreCtx &r = *(RestoreCtx *)c;
+    const SetField *f = findField(key);
+    if (!f || !f->backup) return true;                       // bilinmeyen / yasak alan: yok say
+    const char *e = applyField(*r.s, *f, String(val));
+    if (e) { r.errField = f; r.errMsg = e; return false; }
+    r.applied++;
+    return true;
+}
+
+static void hRestore() {
+    if (!webAuthRequiredForDanger()) return;
+    const String &body = s_srv->arg("plain");
+    if (body.length() == 0) { sendErr(400, "yedek dosyası boş"); return; }
+    if (body.length() > RESTORE_MAX) { sendErr(413, "yedek dosyası çok büyük (en çok 8 KB)"); return; }
+    RestoreCtx r;
+    memset(&r, 0, sizeof(r));
+    int rc = wcJsonEach(body.c_str(), body.length(), restoreScanCb, &r);
+    if (rc != WCJ_OK) { sendErr(400, "yedek dosyası okunamadı (bozuk JSON)"); return; }
+    if (r.haveApp && !r.appOk) { sendErr(400, "bu dosya Telsiz Panosu yedeği değil"); return; }
+    if (!r.haveVer || !r.verOk) { sendErr(400, "yedek sürümü (ver) yok ya da desteklenmiyor"); return; }
+    Settings s = settingsGet();
+    r.s = &s;
+    rc = wcJsonEach(body.c_str(), body.length(), restoreApplyCb, &r);
+    if (rc == WCJ_STOP && r.errField) { sendFieldErr(*r.errField, r.errMsg); return; }
+    if (rc != WCJ_OK) { sendErr(400, "yedek dosyası okunamadı"); return; }
+    settingsApply(s);                                       // web görevi (dahili yığın): NVS güvenli
+    Serial.printf("[WEB] Yedekten %d alan geri yuklendi\n", r.applied);
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKBool(w, "ok", true);
+    jwKInt(w, "applied", r.applied);
     jwObjClose(w);
     sendJson(w);
 }
@@ -941,10 +1108,8 @@ static void hClockView() {
     Settings s = settingsGet();
     if (!s_clkvInit) { dsInit(s_clkv, s.clockView); s_clkvInit = true; }
     if (s_clkv.cur != s.clockView) dsSaved(s_clkv, s.clockView);   // cihazda dokunuldu (o yol kaydetti)
-    if (dsChange(s_clkv, clkViewSanitize((int)v), millis())) {
-        s.clockView = s_clkv.cur;
-        settingsApply(s, false);                 // yalnız RAM: arayüz hemen değişir
-    }
+    if (dsChange(s_clkv, clkViewSanitize((int)v), millis()))
+        settingsSetClockView(s_clkv.cur, false); // madde 33: yalnız bu alan, kilit altında (RAM)
     JsonW w;
     jwInit(w, s_json, JSON_CAP);
     jwObjOpen(w);
@@ -1160,6 +1325,8 @@ static void setupRoutes() {
     s_srv->on("/api/portal", HTTP_POST, hPortal);
     s_srv->on("/api/cluster/reconnect", HTTP_POST, hClusterReconnect);
     s_srv->on("/api/screen/wake", HTTP_POST, hScreenWake);
+    s_srv->on("/api/backup", HTTP_GET, hBackup);          // yetkili (şifre boşsa serbest)
+    s_srv->on("/api/restore", HTTP_POST, hRestore);       // şifre boşken 403
     s_srv->on("/api/clockview", HTTP_POST, hClockView);   // şifresiz (yalnız saat görünümü)
     s_srv->on("/api/sat", HTTP_GET, hSat);
     s_srv->on("/api/notify", HTTP_GET, hNotify);

@@ -19,6 +19,7 @@
 #include "splash.h"
 #include "web.h"
 #include "cat.h"
+#include "reset_log.h"
 
 #define SPLASH_MS 2500   // açılış bayrağı süresi (ağ görevleri bu sırada başlar)
 
@@ -30,7 +31,8 @@ void setup() {
 
     appStateInit();
     settingsLoad();
-    wifiStoreInit();                      // kayıtlı Wi-Fi listesi (NVS "wifinet")
+    resetLogBoot();                       // açılış nedeni: seri log + NVS son 5 açılış (yalnız burada yazılır)
+    wifiStoreInit();                     // kayıtlı Wi-Fi listesi (NVS "wifinet")
 
     if (!boardInit()) Serial.println("[BOARD] Donanim baslatmada hata (log'a bakin)");
 

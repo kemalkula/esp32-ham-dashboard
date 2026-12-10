@@ -122,6 +122,10 @@ Settings settingsGet();  // kilitli kopya
 // cluster yeniden bağlanır. save=false: yalnız RAM + sürüm (NVS'e sonra
 // settingsSave() ile yazılır; web /api/clockview gecikmeli kaydı için).
 void settingsApply(const Settings &s, bool save = true);
+// Yalnız SAAT görünümünü kilit altında değiştirir (diğer alanlara dokunmaz).
+// save=true: NVS'e yazar (yalnız dahili yığınlı görevden: LVGL ya da web).
+// v önceden clkViewSanitize'dan geçmiş olmalı.
+void settingsSetClockView(uint8_t v, bool save);
 
 // ---- DX spot halkası (en yeni üstte), PSRAM'de, g_dataMutex altında ----
 #define SPOT_RING 60

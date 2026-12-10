@@ -84,6 +84,9 @@
 // Okuma serbest; ayar değiştiren istekler HTTP Basic Auth ister: kullanıcı "admin",
 // şifre aşağıdaki (AYARLAR'dan ya da web panelinden değiştirilebilir, NVS'te saklanır).
 // Yerel ağa açıktır: varsayılan şifreyi değiştirin.
+// Bu değer yalnız NVS'te kayıtlı şifre YOKKEN geçerlidir. Boş ("") = şifre
+// sorulmaz; o durumda yedekten geri yükleme (ve ileride OTA) kapalıdır.
+// AYARLAR'dan boş kaydedilen şifre de boş kalır (bu değere dönmez).
 #define WEB_PASS            "telsiz73"
 #define WEB_HOSTNAME        "telsiz-panosu"   // mDNS: telsiz-panosu.local
 

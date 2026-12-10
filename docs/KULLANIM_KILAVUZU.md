@@ -246,7 +246,7 @@ Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutula
 
 | Bölüm | Ne yapar |
 |---|---|
-| **İstasyon ve operatör** | Çağrı işareti, lokatör, açılış ekranındaki ad soyad ve e-posta, DX cluster sunucusu, portu ve giriş çağrısı. Değişikliklerden sonra **Kaydet**'e basın. |
+| **İstasyon ve operatör** | Çağrı işareti, lokatör, açılış ekranındaki ad soyad ve e-posta, DX cluster sunucusu, portu ve giriş çağrısı. Cluster alanlarının hemen altında **Cluster yeniden bağlan** düğmesi var. Değişikliklerden sonra en alttaki **Kaydet**'e basın: bu bölümdeki bütün alanları birlikte kaydeder. Bir alan hatalıysa hiçbiri kaydedilmez; ileti hatalı alanın adını söyler ve o kutu kırmızı çerçeveyle işaretlenir. |
 | **Ekran parlaklığı** | %30–100. Ekranı yazılımla karartır; arka ışık bu kartta yalnız açılıp kapanabildiği için güç tüketimi değişmez. |
 | **Ekran koruyucu** | Belirli bir süre dokunulmazsa arka ışığı gerçekten kapatır (güç tasarrufu). İsteğe bağlı gece aralığı. Kapalı ekrana ilk dokunuş yalnız ekranı açar, hiçbir düğmeye basmaz. |
 | **Otomatik gezinme** | Sekmeler arasında belirli aralıkla kendiliğinden geçer. Ekrana dokununca 60 saniye bekler. |
@@ -256,8 +256,8 @@ Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutula
 | **Bildirimler** | Gece sessiz aralığı, şeridin yanıp sönmesi, deneme bildirimi. |
 | **Pil ölçümü** | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 12. bölüm). |
 | **Kayıtlı Wi-Fi ağları** | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. |
-| **Web paneli** | Panelin adresi ve ayar şifresini değiştirme. |
-| **Durum ve bakım** | IP adresi, sinyal gücü, kurulum portalını açma, cluster'a yeniden bağlanma, yeniden başlatma. |
+| **Web paneli** | Panelin adresi ve ayar şifresini değiştirme. Kutuyu boş bırakıp düğmeye basarsanız (onay sorulur) şifre kaldırılır: web paneli hiç şifre sormaz, ama yedekten ayar yükleme kapanır. |
+| **Durum ve bakım** | IP adresi, sinyal gücü, pano son açılışta neden yeniden başladı ("Son açılış": güç verildi, yazılımla yeniden başlatma, çökme, güç düşmesi...), kurulum portalını açma, yeniden başlatma. |
 
 ---
 
@@ -272,6 +272,10 @@ Ekrandaki sekmelerin hepsi burada da var. Ek olarak uydu seçimi, APRS izleme li
 
 - Bilgileri görmek şifresizdir. **Ayar değiştirmek** için web şifresi gerekir (kullanıcı adı `admin`). Şifre gereken bir düğmeye bastığınızda sayfa şifreyi o anda küçük bir pencerede sorar; doğru girerseniz o tarayıcı sekmesi kapanana kadar bir daha sormaz.
 - **Varsayılan web şifresini ilk kullanımda değiştirin:** web panelinde AYARLAR → **Şifre** bölümü (mevcut şifre, yeni şifre, yeni şifre tekrar, Güncelle).
+- **Şifresiz kullanım:** yeni şifreyi boş bırakıp Güncelle'ye basarsanız (onay sorulur) şifre kaldırılır; artık hiçbir işlemde şifre sorulmaz. Bu durumda aynı ağdaki herkes ayarları değiştirebilir; yalnız güvendiğiniz ev ağında yapın. Şifre yokken **yedekten yükleme kapalıdır**; açmak için yeniden bir şifre (4–32 karakter) tanımlayın.
+- AYARLAR → **Ayar yedeği**: "Yedek indir" ayarları bir dosyaya kaydeder (dosyada hiçbir şifre ve Wi-Fi bilgisi yoktur). "Yedekten yükle" ile aynı dosyayı geri yükleyebilirsiniz; pano her değeri kontrol eder, biri hatalıysa hiçbirini değiştirmez.
+- AYARLAR → **Son açılışlar**: panonun son 5 açılışı ve nedeni. Kırmızı satır (çökme, bekçi zamanlayıcı, güç düşmesi) sık görülüyorsa besleme kablosunu ve adaptörü kontrol edin. Pano saati henüz bilmiyorsa zaman yerine "saat yok" yazar.
+- AYARLAR kartında bir alan hatalıysa sayfa o kutuya kayar, kutuyu kırmızı çerçeveyle işaretler ve ileti alanın adını söyler.
 - SAAT sekmesinde bir saate tıklamak, ekrandaki gibi yalnız o saati büyük gösterir (pano ekranı da aynı görünüme geçer); büyük saate tıklayınca iki saate dönülür. Bunun için şifre sorulmaz.
 - APRS haritasını −/+ düğmeleri, fare tekerleği ya da telefonda iki parmakla yakınlaştırabilir, yakınken sürükleyerek kaydırabilirsiniz; "Sıfırla" ilk görünüme döner. Seçtiğiniz görünüm tarayıcıda hatırlanır (sayfayı yenileyince ya da yeniden açınca aynı yerden devam eder); AYARLAR'da APRS filtre yarıçapı değişirse ilk görünüme döner.
 - AYARLAR → Kayıtlı Wi-Fi ağları → **Ağları tara**: çevredeki ağlar listelenir; birini "Seç"ince adı kutuya yazılır, yalnız şifresini girip "Ağ ekle"ye basarsınız.
@@ -305,11 +309,12 @@ Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj d
 |---|---|
 | Ekran tamamen karanlık | Ekran koruyucu devrede olabilir: ekrana dokunun. Yine açılmıyorsa USB kablosunu çıkarıp takın. Yazılım yüklenirken kablo çekildiyse yazılımı yeniden yükleyin. |
 | Saat yanlış ya da 1970 görünüyor | Pano henüz internete bağlanıp saati alamamıştır. Wi-Fi'yi kontrol edin. |
-| `DXC` kırmızı | İnternet yok ya da cluster sunucusu kapalı. AYARLAR → "Cluster'a yeniden bağlan". |
+| `DXC` kırmızı | İnternet yok ya da cluster sunucusu kapalı. AYARLAR → İstasyon ve operatör → "Cluster yeniden bağlan". |
 | `DXC LOGIN?` | Cluster çağrı işaretinizi kabul etmemiş olabilir. AYARLAR'da giriş çağrısını kontrol edin. |
 | Hava durumu "Güncellenemedi" | Geçici bağlantı sorunu; pano birkaç dakika içinde yeniden dener. Son veri ekranda kalır. |
 | Uydu listesi boş | Yörünge verileri açılıştan 1–2 dakika sonra gelir. AYARLAR'da grupların açık olduğunu ve tepe açısı sınırının çok yüksek olmadığını kontrol edin. |
 | APRS listesi boş | APRS-IS varsayılan kapalıdır; AYARLAR'dan açın. Yarıçapı büyütün. |
+| Pano kendiliğinden yeniden başladı | AYARLAR → Durum'da "Son açılış" satırına bakın. "Güç düşmesi" ya da "Güç verildi" sık görülüyorsa kabloyu/adaptörü değiştirin; "Çökme" görülüyorsa seri logu saklayıp bildirin. |
 | Wi-Fi değişti | AYARLAR → Kayıtlı Wi-Fi ağları'ndan yeni ağı ekleyin ya da kurulum portalını açın. |
 
 ---

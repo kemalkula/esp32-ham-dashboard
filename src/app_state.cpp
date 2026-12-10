@@ -67,7 +67,10 @@ void settingsLoad() {
     strlcpy(s.clusterLogin, p.getString("clog", CLUSTER_LOGIN).c_str(),    sizeof(s.clusterLogin));
     s.autoNavOn  = p.getBool("anOn", false);                 // varsayılan KAPALI
     s.autoNavSec = anClampSec(p.getUShort("anSec", AN_DEFAULT_SEC));
-    strlcpy(s.webPass, p.getString("wpass", WEB_PASS).c_str(), sizeof(s.webPass));
+    // Web şifresi (madde 42): NVS'te KAYIT YOKSA config.h WEB_PASS; kullanıcı
+    // açıkça boş kaydettiyse kayıt vardır ve boş geçerlidir (= şifre sorulmaz).
+    if (p.isKey("wpass")) strlcpy(s.webPass, p.getString("wpass", "").c_str(), sizeof(s.webPass));
+    else                  strlcpy(s.webPass, WEB_PASS, sizeof(s.webPass));
     // Operatör bilgisi: NVS'te yoksa config.h varsayılanı; bozuk/uzun değer temizlenir
     opClean(p.getString("opname", OPERATOR_NAME).c_str(), s.opName, sizeof(s.opName));
     opClean(p.getString("opmail", OPERATOR_EMAIL).c_str(), s.opEmail, sizeof(s.opEmail));
@@ -177,6 +180,17 @@ void settingsApply(const Settings &ns, bool save) {
         g_clusterReconnectRequested = true;
         Serial.println("[SET] Cluster ayari degisti, yeniden baglaniliyor");
     }
+}
+
+// Madde 33: yalnız clockView alanı kilit altında değişir; arada başka
+// yoldan (cihaz/web formu) yapılmış kayıt ezilmez. NVS'e settingsSave() o anki
+// TAM g_settings'i yazar (eski bir kopyayı değil).
+void settingsSetClockView(uint8_t v, bool save) {
+    xSemaphoreTake(g_dataMutex, portMAX_DELAY);
+    g_settings.clockView = v;
+    xSemaphoreGive(g_dataMutex);
+    if (save) settingsSave();
+    g_settingsVersion = g_settingsVersion + 1;
 }
 
 void setIpStr(const char *ip) {
