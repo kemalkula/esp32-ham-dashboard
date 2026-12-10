@@ -41,3 +41,5 @@ uint8_t otaPercent(size_t done, size_t total) {
     if (done >= total) return 100;
     return (uint8_t)((unsigned long long)done * 100u / total);
 }
+
+bool otaValidDue(uint32_t uptimeMs) { return uptimeMs >= OTA_VALID_AFTER_MS; }

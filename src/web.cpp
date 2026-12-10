@@ -1374,7 +1374,8 @@ static void hOtaUpload() {
         if (g_wifiState != WS_CONNECTED) s_otaDeny = 503;
         else if (!wcDangerAllowed(s.webPass)) s_otaDeny = 403;
         else if (wcAuthRequired(s.webPass) && !s_srv->authenticate("admin", s.webPass)) s_otaDeny = 401;
-        else if (g_otaState == OTAS_RUN || s_otaRestartAt) s_otaDeny = 409;
+        // DONE: aynı istekte ikinci dosya parçası, yeni açılış bölümünü silmesin
+        else if (g_otaState == OTAS_RUN || g_otaState == OTAS_DONE || s_otaRestartAt) s_otaDeny = 409;
         else if (!otaBegin(s_srv->clientContentLength())) s_otaDeny = 400;
         Serial.printf("[WEB] OTA istegi: %s (%s)\n", u.filename.c_str(), s_otaDeny ? "reddedildi" : "basladi");
     } else if (u.status == UPLOAD_FILE_WRITE) {
@@ -1391,8 +1392,9 @@ static void hOtaDone() {
     int deny = s_otaDeny;
     s_otaDeny = 0;
     if (deny == 503) { sendErr(503, otaErrText(OTA_E_PORTAL)); return; }
-    if (deny == 409) { sendErr(409, otaErrText(OTA_E_BUSY)); return; }
-    if (g_otaState == OTAS_DONE && !s_otaRestartAt) {
+    const bool doneHere = g_otaState == OTAS_DONE && !s_otaRestartAt;   // ilk parça yazıldı, fazlası yok sayıldı
+    if (deny == 409 && !doneHere) { sendErr(409, otaErrText(OTA_E_BUSY)); return; }
+    if (doneHere) {
         JsonW w;
         jwInit(w, s_json, JSON_CAP);
         jwObjOpen(w);

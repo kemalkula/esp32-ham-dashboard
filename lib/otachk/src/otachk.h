@@ -42,3 +42,9 @@ uint8_t otaCheckSize(size_t total, size_t partSize);
 const char *otaErrText(uint8_t e);
 // İlerleme yüzdesi 0..100 (total 0 -> 0); done > total -> 100
 uint8_t otaPercent(size_t done, size_t total);
+
+// Yeni sürüm, arayüz döngüsü bu kadar süre çökmeden döndükten sonra Wi-Fi'dan
+// BAĞIMSIZ "sağlam" işaretlenir. Wi-Fi şartı olsaydı modem kapalıyken yapılan
+// ilk yeniden başlatma çalışan yeni sürümü gereksizce geri alırdı.
+#define OTA_VALID_AFTER_MS 60000u
+bool otaValidDue(uint32_t uptimeMs);

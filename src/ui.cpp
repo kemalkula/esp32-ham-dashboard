@@ -3623,7 +3623,7 @@ static void uiTick(lv_timer_t *) {
     }
     pollSpots();
     otaUiTick();                         // madde 38: güncelleme penceresi
-    otaMarkValidIfReady();               // madde 38: ekran + Wi-Fi ayakta -> yeni sürüm "sağlam"
+    otaMarkValidIfReady();               // madde 38: ekran 60 sn çökmeden çalıştı -> yeni sürüm "sağlam"
     const bool otaRun = g_otaState == OTAS_RUN;   // güncelleme sürerken ağır çizimler bekler
     if (!otaRun) gmTick();               // gray line haritası (parça parça)
     satTick(now);                        // UYDU sekmesi (açıkken)

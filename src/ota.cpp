@@ -18,7 +18,7 @@ static size_t  s_hdrN = 0, s_written = 0, s_total = 0;
 static bool    s_begun = false;
 
 // Arduino-ESP32: true -> açılışta otomatik "sağlam" işaretleme YAPILMAZ;
-// otaMarkValidIfReady() ekran + Wi-Fi hazır olunca işaretler.
+// otaMarkValidIfReady() ekran açıldıktan 60 sn sonra (Wi-Fi'dan bağımsız) işaretler.
 extern "C" bool verifyRollbackLater() { return true; }
 
 size_t otaPartSize() {
@@ -126,9 +126,12 @@ bool otaEnd() {
     return true;
 }
 
+// LVGL görevinden (loop(), dahili yığın): esp_ota_mark_* flash'a yazar.
+// Ekran açık ve arayüz OTA_VALID_AFTER_MS çökmeden döndü -> Wi-Fi'dan bağımsız
+// sağlam (modem kapalıyken bir yeniden başlatma sağlam sürümü geri almasın).
 void otaMarkValidIfReady() {
     static bool done = false;
-    if (done || g_wifiState != WS_CONNECTED) return;
+    if (done || !otaValidDue(millis())) return;
     done = true;
     const esp_partition_t *p = esp_ota_get_running_partition();
     esp_ota_img_states_t st;

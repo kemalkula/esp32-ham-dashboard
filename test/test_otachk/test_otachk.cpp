@@ -64,10 +64,21 @@ static void test_yuzde_ve_metin() {
     TEST_ASSERT_NOT_NULL(strstr(otaErrText(OTA_E_MAGIC), "0xE9"));
 }
 
+// Yeni sürüm, ekran açıldıktan sonra 60 sn çökmeden çalışınca Wi-Fi'dan
+// bağımsız "sağlam" işaretlenir (modem kapalıyken eski sürüme dönmesin).
+static void test_saglam_isaretleme_zamani() {
+    TEST_ASSERT_FALSE(otaValidDue(0));
+    TEST_ASSERT_FALSE(otaValidDue(OTA_VALID_AFTER_MS - 1));
+    TEST_ASSERT_TRUE(otaValidDue(OTA_VALID_AFTER_MS));
+    TEST_ASSERT_TRUE(otaValidDue(OTA_VALID_AFTER_MS + 3600000u));
+    TEST_ASSERT_EQUAL_UINT32(60000u, OTA_VALID_AFTER_MS);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_baslik);
     RUN_TEST(test_boyut);
     RUN_TEST(test_yuzde_ve_metin);
+    RUN_TEST(test_saglam_isaretleme_zamani);
     return UNITY_END();
 }

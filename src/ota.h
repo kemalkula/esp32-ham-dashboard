@@ -9,7 +9,7 @@
 //
 //  Geri dönüş (rollback): Arduino-ESP32 3.3.11 ön derlemesinde
 //  CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y. verifyRollbackLater() true
-//  döndürülür; yeni sürüm ekran + Wi-Fi ayağa kalkınca otaMarkValidIfReady()
+//  döndürülür; yeni sürüm ekran açılıp 60 sn çökmeden çalışınca otaMarkValidIfReady()
 //  ile "sağlam" işaretlenir. İşaretlenmeden yeniden başlarsa önyükleyici
 //  önceki sürüme döner.
 //
@@ -36,5 +36,5 @@ const char *otaRunningLabel();         // "app0" / "app1"
 // "Sağlam" (valid) / "Doğrulama bekliyor" / "Fabrika ya da USB" metni
 const char *otaRunningStateText();
 
-// LVGL döngüsünden (dahili yığın): ekran + Wi-Fi hazırsa bir kez "sağlam" işaretle
+// LVGL döngüsünden (dahili yığın): açılıştan 60 sn sonra bir kez "sağlam" işaretle (Wi-Fi şartı yok)
 void otaMarkValidIfReady();
