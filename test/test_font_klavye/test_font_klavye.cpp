@@ -196,16 +196,54 @@ static void test_local_etiketi_sigar() {
     }
 }
 
-// Sekme çubuğu: 7 sekme (SAAT YAYILIM DX BANT UYDU APRS AYARLAR) 800 px'te; her düğme
-// 800/7 = 114 px. Etiket + ~2x6 px iç boşluk sığmalı.
+// Sekme çubuğu: 8 sekme (SAAT YAYILIM DX BANT UYDU APRS TAKVİM AYARLAR) 800 px'te; her düğme
+// 800/8 = 100 px. Etiket + ~2x6 px iç boşluk sığmalı (madde 44: yazı 20 -> 16 px).
 static void test_sekme_etiketleri_sigar() {
-    static const char *tabs[] = {"SAAT", "YAYILIM", "DX", "BANT", "UYDU", "APRS", "AYARLAR"};
+    static const char *tabs[] = {"SAAT", "YAYILIM", "DX", "BANT", "UYDU", "APRS", "TAKVİM", "AYARLAR"};
     for (size_t i = 0; i < sizeof(tabs) / sizeof(tabs[0]); i++) {
-        int w = textWidthU8(&font_tr_20, tabs[i]);
+        int w = textWidthU8(&font_tr_16, tabs[i]);
         char msg[64];
-        snprintf(msg, sizeof(msg), "%s = %d px", tabs[i], w);
-        TEST_ASSERT_TRUE_MESSAGE(w <= 800 / 7 - 12, msg);
+        snprintf(msg, sizeof(msg), "%s = %d px (20 px yazi: %d)", tabs[i], w, textWidthU8(&font_tr_20, tabs[i]));
+        TEST_MESSAGE(msg);
+        TEST_ASSERT_TRUE_MESSAGE(w <= 800 / 8 - 12, msg);
     }
+}
+
+// Madde 44: TAKVİM sekmesi (ui.cpp buildCalTab / calDraw*) ölçüleri; sınırı aşan metin ekranda
+// "..." ile kısalır, düğme ve sabit başlıklar ise tam sığmalı.
+static void test_takvim_metinleri_sigar() {
+    static const struct { const lv_font_t *f; const char *txt; int max; } T[] = {
+        {&font_tr_16, "Ajanda", 82 - 6}, {&font_tr_16, "Liste", 62 - 6}, {&font_tr_16, "HEPSİ", 74 - 6}, {&font_tr_16, "CW", 52 - 6},
+        {&font_tr_16, "SSB", 54 - 6}, {&font_tr_16, "DİJİTAL", 94 - 6}, {&font_tr_16, "Bant: hepsi", 122 - 6}, {&font_tr_16, "Bant: 160 m", 122 - 6},
+        {&font_tr_16, "Büyükler", 108 - 6}, {&font_tr_16, "Local", 92 - 6},
+        {&font_tr_16, "YARIŞMA", 264}, {&font_tr_16, "BAŞLANGIÇ", 100}, {&font_tr_16, "BİTİŞ", 96}, {&font_tr_16, "28.08 20:00", 96},
+        {&font_tr_16, "CW SSB", 90}, {&font_tr_16, "FT8/FT4", 90}, {&font_tr_16, "160 80 40 20 15 10 m", 184},
+        {&font_tr_28, "28", 76}, {&font_tr_16, "Ağu Cmt", 76}, {&font_tr_16, "Haz Çar", 76},
+        // Kart 2. satırı: 788 - 80 - 12 - 26 = 670 px
+        {&font_tr_16, "Cmt 28.08 20:00 - Paz 28.08 20:00  ·  CW SSB  ·  160 80 40 20 15 10 m", 670},
+        // Alt satır: sol metin + kaynak atfı yan yana
+        {&font_tr_16, "400 yarışma, 2 hafta · 88 yarışmanın bandı bilinmiyor" "Kaynak: contestclock.com (CC BY 4.0)", 788 - 16},
+        // AYARLAR: açılır liste ve başlıkları
+        {&font_tr_16, "Yıldızlı yarışmayı hatırlat:", 250}, {&font_tr_16, "Açılış görünümü:", 240}, {&font_tr_20, "1 saat önce", 190 - 50}, {&font_tr_20, "Ajanda", 160 - 50},
+        // AYARLAR: otomatik gezinme satırı (x 92, "Süre:" x 330)
+        {&font_tr_16, "SAAT > YAYILIM > DX > BANT", 330 - 92 - 4}, {&font_tr_16, "> UYDU > APRS > TAKVİM", 330 - 92 - 4},
+        // Ayrıntı penceresi (640 px): düğme yarısı
+        {&font_tr_20, "Yıldızla ve hatırlat", 280},
+    };
+    bool ok = true;
+    for (const auto &t : T) {
+        const int w = textWidthU8(t.f, t.txt);
+        if (w <= t.max) continue;
+        char msg[200];
+        snprintf(msg, sizeof(msg), "SIGMIYOR %d > %d px: %s", w, t.max, t.txt);
+        TEST_MESSAGE(msg);
+        ok = false;
+    }
+    TEST_ASSERT_TRUE(ok);
+    // lib/contest süzgecinin bıraktığı her karakter 16 ve 20 px fontta var
+    static const uint32_t keep[] = {0xB0, 0xB1, 0xB7, 0xC7, 0xD6, 0xDC, 0xE7, 0xF6, 0xFC, 0x11E, 0x11F, 0x130, 0x131, 0x15E, 0x15F};
+    for (uint32_t c : keep) TEST_ASSERT_TRUE(hasGlyph(&font_tr_16, c) && hasGlyph(&font_tr_20, c));
+    for (uint32_t c = 0x20; c < 0x7F; c++) TEST_ASSERT_TRUE(hasGlyph(&font_tr_16, c) && hasGlyph(&font_tr_20, c));
 }
 
 // font_trb_140 yalnız "- 0-9 :" içerir; saat dışı karakter yanlış glife düşer mi
@@ -235,6 +273,7 @@ int main(int, char **) {
     RUN_TEST(test_trb140_kapsam_disi_KARAKTERIZASYON);
     RUN_TEST(test_gunes_satiri_genisligi);
     RUN_TEST(test_sekme_etiketleri_sigar);
+    RUN_TEST(test_takvim_metinleri_sigar);
 #else
     RUN_TEST(test_lvgl_yok);
 #endif

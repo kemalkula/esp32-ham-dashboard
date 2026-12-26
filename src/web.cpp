@@ -40,6 +40,7 @@
 #include "reset_log.h"
 #include "ota.h"
 #include "otachk.h"
+#include "contest.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -601,6 +602,9 @@ static void putSettings(JsonW &w, const Settings &s) {
     jwKBool(w, "catOn", s.catOn);
     jwKInt(w, "catBaud", (long)s.catBaud);
     jwKBool(w, "catWarn", s.catWarn);
+    jwKInt(w, "ctDays", s.ctDays);       // madde 44: yarışma takvimi (yalnız ayar; sayfa ekranda)
+    jwKInt(w, "ctView", s.ctView);
+    jwKInt(w, "ctRem", s.ctRem);
     CatView cv;
     if (catCopyView(&cv)) {
         jwKStr(w, "catState", CAT_STATE_TXT[cv.state < 4 ? cv.state : 0]);
@@ -686,6 +690,8 @@ static const SetField SET_FIELDS[] = {
     {"nfBlink", "Şerit yanıp sönsün", false, true}, {"catOn", "CAT", false, true},
     {"catBaud", "CAT hızı", false, true},        {"catWarn", "Bant dışı QSY uyarısı", false, true},
     {"clockView", "Saat görünümü", false, true},
+    {"ctDays", "Takvim süresi", false, true},    {"ctView", "Takvim açılış görünümü", false, true},
+    {"ctRem", "Yarışma hatırlatması", false, true},
     {"newpass", "Yeni şifre", true, false},      // yalnız POST /api/settings; yedekte YOK
 };
 static const int SET_FIELD_COUNT = (int)(sizeof(SET_FIELDS) / sizeof(SET_FIELDS[0]));
@@ -810,6 +816,15 @@ static const char *applyField(Settings &s, const SetField &f, String v) {
     } else if (!strcmp(k, "clockView")) {        // SAAT sekmesinde saate tıklama (cihazla aynı ayar)
         if (!parseUIntRange(v, 0, 2, &n)) return "0, 1 ya da 2 olmalı";
         s.clockView = clkViewSanitize((int)n);
+    } else if (!strcmp(k, "ctDays")) {           // madde 44
+        if (!parseUIntRange(v, 0, 255, &n) || ctDaysIdx((long)n) < 0) return "7, 14, 31, 62 ya da 92 (gün) olmalı";
+        s.ctDays = (uint8_t)n;
+    } else if (!strcmp(k, "ctView")) {
+        if (!parseUIntRange(v, 0, 1, &n)) return "0 (Ajanda) ya da 1 (Liste) olmalı";
+        s.ctView = (uint8_t)n;
+    } else if (!strcmp(k, "ctRem")) {
+        if (!parseUIntRange(v, 0, 65535, &n) || ctRemIdx((long)n) < 0) return "0 (kapalı), 60 ya da 1440 (dk) olmalı";
+        s.ctRem = (uint16_t)n;
     } else if (!strcmp(k, "newpass")) {          // madde 42: boş = şifreyi kaldır
         if (!wcPassLenOk(v.length())) return "boş ya da 4-32 karakter olmalı";
         if (v.length() && !asciiPrintable(v.c_str())) return "yalnız ASCII olmalı (Türkçe harf olmaz)";
@@ -927,6 +942,9 @@ static void putBackup(JsonW &w, const Settings &s) {
     jwKBool(w, "catOn", s.catOn);
     jwKInt(w, "catBaud", (long)s.catBaud);
     jwKBool(w, "catWarn", s.catWarn);
+    jwKInt(w, "ctDays", s.ctDays);
+    jwKInt(w, "ctView", s.ctView);
+    jwKInt(w, "ctRem", s.ctRem);
     jwKInt(w, "clockView", s.clockView);
 }
 
@@ -1340,12 +1358,12 @@ static void hNotify() {
     jwKBool(w, "quietOn", s.nfQOn);
     jwKey(w, "items");
     jwArrOpen(w);
-    static const char *KN[] = {"sistem", "uydu", "aprs"};
+    static const char *KN[] = {"sistem", "uydu", "aprs", "yarışma"};
     for (int i = 0; i < n; i++) {
         jwObjOpen(w);
         jwKInt(w, "id", (long)it[i].id);
         jwKInt(w, "t", (long)it[i].t);
-        jwKStr(w, "kind", KN[it[i].kind < 3 ? it[i].kind : 0]);
+        jwKStr(w, "kind", KN[it[i].kind < 4 ? it[i].kind : 0]);
         jwKBool(w, "quiet", it[i].quiet);
         jwKStr(w, "text", it[i].text);
         jwObjClose(w);

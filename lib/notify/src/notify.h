@@ -1,7 +1,7 @@
 // =====================================================================
 //  notify.h — Ortak bildirim altyapısı (README "Sonraki adımlar" 19),
 //             saf C++, testli. Uydu hatırlatması (18) ve APRS yaklaşma
-//             alarmı (19) kullanır.
+//             alarmı (19) ve yarışma hatırlatması (44) kullanır.
 //
 //  - NfRing    : son NF_MAX bildirim (en yeni üstte kopyalanır); web
 //                panelindeki "Son bildirimler" listesi ve ekrandaki şerit
@@ -19,7 +19,7 @@
 #define NF_MAX  20
 #define NF_TEXT 96
 
-enum NfKind : uint8_t { NF_SYS = 0, NF_SAT = 1, NF_APRS = 2 };
+enum NfKind : uint8_t { NF_SYS = 0, NF_SAT = 1, NF_APRS = 2, NF_CONTEST = 3 };
 
 struct NfItem {
     uint32_t id;          // 1'den artan; 0 = boş

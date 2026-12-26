@@ -25,6 +25,7 @@
 #include "sat.h"
 #include "ota.h"
 #include "aprs_is.h"
+#include "contest_cal.h"
 
 #ifndef WEATHER_URL
 #define WEATHER_URL "https://api.open-meteo.com/v1/forecast"
@@ -623,6 +624,49 @@ static void fetchTles() {
 }
 
 // ---------------------------------------------------------------------
+//  Yarışma takvimi (madde 44): yanıt (1 ay ~140 KB, 3 ay ~400 KB) belleğe
+//  ALINMAZ; gelen her parça doğrudan lib/contest akış ayrıştırıcısına verilir.
+// ---------------------------------------------------------------------
+class ContestSink : public Stream {
+public:
+    explicit ContestSink(CtParser &parser) : p(parser) {}
+    size_t write(uint8_t ch) override { return write(&ch, 1); }
+    size_t write(const uint8_t *b, size_t n) override {
+        if (g_otaState == OTAS_RUN) { aborted = true; return 0; }   // güncelleme başladı: TLS'i bırak
+        return ctParseFeed(p, (const char *)b, n) ? n : 0;
+    }
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+    CtParser &p;
+    bool aborted = false;
+};
+
+static void fetchContests() {
+    char url[160];
+    CtParser *p = contestFetchBegin(url, sizeof(url));
+    if (!p) { contestFetchEnd(HTTPC_ERROR_CONNECTION_REFUSED, false); return; }
+    WiFiClientSecure c;
+    c.setInsecure();                        // bkz. README "Bilinen sınırlamalar"
+    HTTPClient http;
+    http.setTimeout(15000);
+    http.setUserAgent("TelsizPanosu/1.0 (ESP32)");   // kişisel bilgi yok
+    ContestSink sink(*p);
+    int code = HTTPC_ERROR_CONNECTION_REFUSED;
+    if (http.begin(c, url)) {
+        code = http.GET();
+        if (code == HTTP_CODE_OK) {
+            int r = http.writeToStream(&sink);
+            // Ayrıştırma hatası da yazma hatası görünür: onu "bozuk yanıt" diye bildir
+            if (r < 0 && !p->err) code = r;
+        }
+        http.end();
+    }
+    contestFetchEnd(code, sink.aborted);
+}
+
+// ---------------------------------------------------------------------
 //  Tek çekim görevi: hamqsl (HTTPS) ve Open-Meteo SIRAYLA, asla aynı anda.
 //  İki TLS oturumu birlikte açılsaydı dahili RAM'in en düşük değeri ~35 KB
 //  daha inerdi.
@@ -652,6 +696,10 @@ static void fetchTask(void *) {
         if (satTleFetchDue(millis())) {   // 12 sa'te bir (hata: 30 dk)
             fetchTles();
             logMem("tle");
+        }
+        if (contestFetchDue(millis())) {  // günde bir (hata: artan aralıkla)
+            fetchContests();
+            logMem("takvim");
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
     }

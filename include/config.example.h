@@ -53,6 +53,11 @@
 #define SOLAR_URL           "https://www.hamqsl.com/solarxml.php"
 #define SOLAR_REFRESH_MIN   20            // 15-30 dk arası önerilir; hamqsl verisi ~saatlik güncellenir
 
+// ---------------- Yarışma takvimi (TAKVİM sekmesi) ----------------
+// contestclock.com: veri CC BY 4.0, ekranda atıf gösterilir. Günde en çok bir
+// başarılı istek; süre AYARLAR'dan seçilir. Bu satır yoksa aynı adres kullanılır.
+#define CONTEST_URL         "https://contestclock.com/api/contests"
+
 // ---------------- Kurulum portalı (WiFiManager) ----------------
 #define PORTAL_AP_NAME      "TelsizPanosu-Kurulum"
 #define PORTAL_AP_PASS      "telsiz73"    // WPA2 için en az 8 karakter

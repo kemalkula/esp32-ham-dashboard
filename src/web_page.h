@@ -115,6 +115,9 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
   <h3>Bildirimler</h3>
   <div class="row"><label><input type="checkbox" id="s_nfQOn"> Gece sessiz (Local)</label><div><label>Başlangıç</label><input id="s_nfQS" type="time"></div><div><label>Bitiş</label><input id="s_nfQE" type="time"></div><label><input type="checkbox" id="s_nfBlink"> Şerit yanıp sönsün</label></div>
   <div class="dim">Sessiz aralıkta bildirim yalnız listeye yazılır: ekran uyanmaz, şerit çıkmaz.</div>
+  <h3>Yarışma takvimi</h3>
+  <div class="row"><div><label>Süre</label><select id="s_ctDays"><option value="7">1 hafta</option><option value="14">2 hafta</option><option value="31">1 ay</option><option value="62">2 ay</option><option value="92">3 ay</option></select></div><div><label>Açılış görünümü</label><select id="s_ctView"><option value="0">Ajanda</option><option value="1">Liste</option></select></div><div><label>Yıldızlı yarışma hatırlatması</label><select id="s_ctRem"><option value="0">Kapalı</option><option value="60">1 saat önce</option><option value="1440">1 gün önce</option></select></div></div>
+  <div class="dim">Takvim yalnız cihaz ekranında (TAKVİM sekmesi). Veri: contestclock.com (CC BY 4.0).</div>
   <h3>CAT (Kenwood TS-480)</h3>
   <div class="row"><label><input type="checkbox" id="s_catOn"> Açık (kapalıyken UART açılmaz)</label><div><label>Hız (baud, 8N1)</label><select id="s_catBaud"><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option></select></div><label><input type="checkbox" id="s_catWarn"> Bant dışı QSY uyarısı</label></div>
   <div class="dim" id="catst">Yalnız okuma + frekans/mod ayarı (FA/MD); yayına geçirme, güç, anten, menü komutu gönderilmez. QSY yalnız ekranda, DX spotuna dokunup onaylayarak yapılır.</div>
@@ -278,7 +281,7 @@ $('bsel').onchange=loadBand;
 let OTA_MAX=0;               // madde 38: OTA bölümü boyu (/api/settings)
 async function loadSettings(){const s=await get('/api/settings');['call','loc','chost','cport','clog','anSec','opname','opmail'].forEach(k=>$('s_'+k).value=s[k]);$('s_anOn').checked=s.anOn;anVis();$('s_ssMin').value=s.ssMin;ssVis();$('s_ntOn').checked=s.ntOn;$('s_ntStart').value=s.ntStart;$('s_ntEnd').value=s.ntEnd;$('s_batOn').checked=s.batOn;$('s_gmMin').value=s.gmMin;
  $('sgBox').innerHTML=['Hava','Amatör','Yerli','Yerli GEO'].map((n,g)=>'<label><input type="checkbox" id="s_sg'+g+'"'+(s.satGrp>>g&1?' checked':'')+'> '+n+'</label>').join('');
- ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge','aprsWl','nfQS','nfQE'].forEach(k=>$('s_'+k).value=s[k]);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>$('s_'+k).checked=s[k]);$('s_catBaud').value=String(s.catBaud);
+ ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge','aprsWl','nfQS','nfQE'].forEach(k=>$('s_'+k).value=s[k]);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>$('s_'+k).checked=s[k]);$('s_catBaud').value=String(s.catBaud);['ctDays','ctView','ctRem'].forEach(k=>$('s_'+k).value=String(s[k]));
  $('otaSt').textContent='Çalışan bölüm: '+(s.otaPart||'?')+' · '+(s.otaState||'')+(s.otaMax?' · en çok '+(s.otaMax/1048576).toFixed(2)+' MB':'');OTA_MAX=s.otaMax||0;
  $('s_aprsPass').value='';$('s_aprsPassClear').checked=false;$('apcSt').textContent=s.aprsPassSet?'kayıtlı (değeri gösterilmez)':'girilmemiş: yalnız dinleme';
  $('catst').textContent='Durum: '+(s.catState||'-')+(s.catHz?' · '+(s.catHz/1e6).toFixed(6).replace(/(\.\d{3})(\d{3})$/,'$1.$2')+' MHz '+s.catMode:'')+(s.catId?' · ID '+String(s.catId).padStart(3,'0'):'')+' · Yalnız okuma + FA/MD; yayına geçirme komutu gönderilmez. QSY yalnız ekranda (DX spotuna dokun, onayla).';
@@ -293,7 +296,7 @@ $('wake').onclick=async()=>{try{await post('/api/screen/wake',{});msg('Ekran aç
 function anVis(){$('anBox').style.display=$('s_anOn').checked?'block':'none'}$('s_anOn').onchange=anVis;
 $('saveS').onclick=async()=>{const d={call:$('s_call').value,loc:$('s_loc').value,chost:$('s_chost').value,cport:$('s_cport').value,clog:$('s_clog').value,anOn:$('s_anOn').checked?1:0,anSec:$('s_anSec').value,bright:$('s_bright').value,ssMin:$('s_ssMin').value,ntOn:$('s_ntOn').checked?1:0,ntStart:$('s_ntStart').value||'23:00',ntEnd:$('s_ntEnd').value||'07:00',batOn:$('s_batOn').checked?1:0,gmMin:$('s_gmMin').value,opname:$('s_opname').value.trim(),opmail:$('s_opmail').value.trim()};
  let sg=0;for(let g=0;g<4;g++)if($('s_sg'+g)&&$('s_sg'+g).checked)sg|=1<<g;d.satGrp=sg;
- ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge'].forEach(k=>d[k]=$('s_'+k).value);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>d[k]=$('s_'+k).checked?1:0);d.catBaud=$('s_catBaud').value;
+ ['satEl','satRmin','aprsRad','aprsAl','aprsCd','aprsAge'].forEach(k=>d[k]=$('s_'+k).value);['aprsOn','aprsMov','aprsXs','nfQOn','nfBlink','catOn','catWarn'].forEach(k=>d[k]=$('s_'+k).checked?1:0);d.catBaud=$('s_catBaud').value;['ctDays','ctView','ctRem'].forEach(k=>d[k]=$('s_'+k).value);
  d.aprsWl=$('s_aprsWl').value.trim().toUpperCase();d.nfQS=$('s_nfQS').value||'23:00';d.nfQE=$('s_nfQE').value||'07:00';
  markField(null);if(!/^[A-Z0-9\/\-, ]{0,63}$/.test(d.aprsWl)){bad('aprsWl','İzlenen çağrılar: en çok 63 karakter, A-Z 0-9 - / , boşluk');return}
  if(u8len(d.opname)>40){bad('opname','Ad Soyad: en çok 40 bayt (Türkçe harf 2 bayt)');return}if(d.opmail&&(!/^[^@\s]+@[^@\s]+$/.test(d.opmail)||u8len(d.opmail)>64)){bad('opmail','E-posta: geçersiz (içinde @ olmalı, boşluk olmamalı, en çok 64 bayt)');return}

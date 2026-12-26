@@ -30,6 +30,7 @@
 #include "sat.h"
 #include "aprs_is.h"
 #include "aprsmap.h"
+#include "contest_cal.h"
 #include "cat.h"
 #include "reset_log.h"
 #include "webcfg.h"
@@ -61,7 +62,8 @@
 #define TAB_BP    3
 #define TAB_SAT   4
 #define TAB_APRS  5
-#define TAB_SET   6        // lib/autonav AN_CYCLE_TABS = 6 (AYARLAR gezinmeye girmez)
+#define TAB_CAL   6        // yarışma takvimi (madde 44)
+#define TAB_SET   7        // lib/autonav AN_CYCLE_TABS = 7 (AYARLAR gezinmeye girmez)
 
 // ---------------------------------------------------------------------
 //  Nesneler
@@ -2268,6 +2270,476 @@ static void amTick() {
 }
 
 // ---------------------------------------------------------------------
+//  TAKVİM sekmesi (madde 44): yarışma takvimi, ajanda + liste
+// ---------------------------------------------------------------------
+// Yerleşim (iç alan 788x362): düğmeler y0 h40 | liste kutusu y46 h292 (veri
+// eskiyse h274 + "son güncelleme" satırı) | alt satır y342.
+// Liste TEK nesnedir: 250+ yarışma için kayıt başına LVGL nesnesi yok; yalnız
+// görünen satırlar LV_EVENT_DRAW_MAIN'de çizilir. Kaydırma da elle: 3 aylık
+// ajanda ~17 000 px, LVGL'in 16 bit koordinat sınırı (8191) yetmez.
+#define CAL_W       788
+#define CAL_Y       46
+#define CAL_H       292
+#define CAL_CARD_H  60
+#define CAL_CARD_X  80
+#define CAL_ROW_H   34
+#define CAL_HEAD_H  26
+#define CAL_SB_W    8                         // sağdaki kaydırma çubuğu payı
+#define CAL_STAR_PX 18
+static lv_obj_t *calBox, *calFoot, *calSrc, *calStale, *calBtn[9];
+static CtTable  *s_calTab = nullptr;          // PSRAM kopya
+static uint16_t *s_calIdx = nullptr;          // görünen satır -> tablo indeksi (PSRAM)
+static int32_t  *s_calTop = nullptr;          // satırın içerik içindeki y'si (PSRAM)
+static int       s_calN = 0, s_calNoBand = 0;
+static int32_t   s_calContentH = 0, s_calScroll = 0;
+static bool      s_calList = false, s_calUtc = false, s_calDirty = true, s_calTimeOk = false;
+static CtFilter  s_calF = {CTF_ALL, CT_BAND_ALL, false, CT_DAYS_DEF};
+static int64_t   s_calNow = 0;
+static char      s_calEmpty[128] = "";
+static char      s_calSelId[CT_ID_MAX];
+static lv_timer_t *s_calFling = nullptr;
+static int32_t   s_calVel = 0, s_calMoved = 0;
+static bool      s_calWasFling = false;
+static uint8_t  *s_calStarA8 = nullptr;       // yıldız maskesi (fontlarda yıldız glifi yok)
+static lv_img_dsc_t s_calStarImg;
+static const int8_t CAL_BANDS[] = {CT_BAND_ALL, CTB_160, CTB_80, CTB_40, CTB_20, CTB_15, CTB_10, CTB_6, CTB_2};
+
+static CtTzOff calTz() { return s_calUtc ? nullptr : contestLocalOff; }
+static lv_color_t calModeCol(uint16_t modes) {
+    switch (ctModeClass(modes)) {
+    case CTC_CW:    return COL_ACCENT;
+    case CTC_SSB:   return COL_FAIR;
+    case CTC_DIG:   return lv_color_hex(0xAB7DF6);
+    case CTC_MIXED: return COL_GOOD;
+    default:        return COL_UNKNOWN;
+    }
+}
+
+// 5 köşeli yıldız: çokgen içinde mi (4x4 örnek), 8 bit alfa
+static void calStarInit() {
+    s_calStarA8 = (uint8_t *)heap_caps_calloc(1, CAL_STAR_PX * CAL_STAR_PX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_calStarA8) return;
+    float px[10], py[10];
+    const float c = CAL_STAR_PX / 2.0f;
+    for (int i = 0; i < 10; i++) {
+        const float r = i % 2 ? c * 0.42f : c, a = (float)i * 0.6283185f;
+        px[i] = c + r * sinf(a);
+        py[i] = c + 0.5f - r * cosf(a);
+    }
+    for (int y = 0; y < CAL_STAR_PX; y++)
+        for (int x = 0; x < CAL_STAR_PX; x++) {
+            int hit = 0;
+            for (int s = 0; s < 16; s++) {
+                const float qx = x + (s % 4 + 0.5f) / 4, qy = y + (s / 4 + 0.5f) / 4;
+                bool in = false;
+                for (int i = 0, j = 9; i < 10; j = i++)
+                    if ((py[i] > qy) != (py[j] > qy) && qx < (px[j] - px[i]) * (qy - py[i]) / (py[j] - py[i]) + px[i]) in = !in;
+                hit += in;
+            }
+            s_calStarA8[y * CAL_STAR_PX + x] = (uint8_t)(hit * 255 / 16);
+        }
+    s_calStarImg.header.cf = LV_IMG_CF_ALPHA_8BIT;
+    s_calStarImg.header.w = CAL_STAR_PX;
+    s_calStarImg.header.h = CAL_STAR_PX;
+    s_calStarImg.data_size = CAL_STAR_PX * CAL_STAR_PX;
+    s_calStarImg.data = s_calStarA8;
+}
+
+static void calDrawStar(lv_draw_ctx_t *dc, lv_coord_t x, lv_coord_t y) {
+    if (!s_calStarA8) return;
+    lv_draw_img_dsc_t d;
+    lv_draw_img_dsc_init(&d);
+    d.recolor = COL_FAIR;                     // ALPHA_8BIT: renk recolor'dan alınır
+    lv_area_t a = {x, y, (lv_coord_t)(x + CAL_STAR_PX - 1), (lv_coord_t)(y + CAL_STAR_PX - 1)};
+    lv_draw_img(dc, &d, &a, &s_calStarImg);
+}
+
+// Tek satır metin; sığmazsa "..." ile kısaltılır. Recolor kapalı: '#' güvenli.
+static void calDrawText(lv_draw_ctx_t *dc, lv_coord_t x, lv_coord_t y, lv_coord_t w, const lv_font_t *f, lv_color_t col,
+                        const char *txt, lv_text_align_t al = LV_TEXT_ALIGN_LEFT) {
+    char b[200];
+    const int dots = 3 * lv_font_get_glyph_width(f, '.', '.');
+    uint32_t i = 0, cut = 0;
+    int cx = 0;
+    while (txt[i] && i < sizeof(b) - 5) {
+        const uint32_t cp = _lv_txt_encoded_next(txt, &i);
+        uint32_t j = i;
+        cx += lv_font_get_glyph_width(f, cp, txt[i] ? _lv_txt_encoded_next(txt, &j) : 0);
+        if (cx + dots <= w) cut = i;
+        if (cx > w) { memcpy(b, txt, cut); strcpy(b + cut, "..."); txt = b; break; }
+    }
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = f;
+    d.color = col;
+    d.align = al;
+    d.flag = LV_TEXT_FLAG_EXPAND;
+    lv_area_t a = {x, y, (lv_coord_t)(x + w - 1), (lv_coord_t)(y + f->line_height - 1)};
+    lv_draw_label(dc, &d, &a, txt, nullptr);
+}
+
+static void calRect(lv_draw_ctx_t *dc, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h, lv_color_t col, lv_coord_t r) {
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = col;
+    d.radius = r;
+    lv_area_t a = {x, y, (lv_coord_t)(x + w - 1), (lv_coord_t)(y + h - 1)};
+    lv_draw_rect(dc, &d, &a);
+}
+
+static int32_t calViewH() { return lv_obj_get_height(calBox) - (s_calList ? CAL_HEAD_H : 0); }
+
+static void calDrawAgenda(lv_draw_ctx_t *dc, const lv_area_t &o, const lv_area_t &clip) {
+    const int32_t today = ctDayNum(s_calNow, calTz());
+    int i = 0;
+    while (i < s_calN && s_calTop[i] + CAL_CARD_H + 10 - s_calScroll < clip.y1 - o.y1) i++;
+    // Gün sütunu: grubun ilk satırından başlar; grup yukarı taşarsa üstte yapışık kalır
+    int g = i;
+    while (g > 0 && g < s_calN && ctGroupDay(s_calTab->r[s_calIdx[g - 1]], s_calNow, calTz()) == ctGroupDay(s_calTab->r[s_calIdx[g]], s_calNow, calTz())) g--;
+    for (int k = g; k < s_calN && s_calTop[k] - s_calScroll <= clip.y2 - o.y1;) {
+        const int32_t day = ctGroupDay(s_calTab->r[s_calIdx[k]], s_calNow, calTz());
+        int e = k + 1;
+        while (e < s_calN && ctGroupDay(s_calTab->r[s_calIdx[e]], s_calNow, calTz()) == day) e++;
+        int32_t y = s_calTop[k] - s_calScroll;
+        const int32_t maxY = s_calTop[e - 1] - s_calScroll;      // en çok son kartın hizasına iner
+        if (y < 0) y = maxY < 0 ? maxY : 0;
+        int cy, cm, cd, wd;
+        ctCivil(day, &cy, &cm, &cd, &wd);
+        char b[24];
+        snprintf(b, sizeof(b), "%d", cd);
+        calDrawText(dc, o.x1, (lv_coord_t)(o.y1 + y + 2), CAL_CARD_X - 4, &font_tr_28, day == today ? COL_ACCENT : COL_TEXT, b, LV_TEXT_ALIGN_CENTER);
+        ctFmtDay(b, sizeof(b), day);
+        calDrawText(dc, o.x1, (lv_coord_t)(o.y1 + y + 34), CAL_CARD_X - 4, &font_tr_16, day == today ? COL_ACCENT : COL_DIM, b, LV_TEXT_ALIGN_CENTER);
+        k = e;
+    }
+    const lv_coord_t x0 = o.x1 + CAL_CARD_X, w = CAL_W - CAL_CARD_X - CAL_SB_W - 4;
+    for (; i < s_calN; i++) {
+        const int32_t y = s_calTop[i] - s_calScroll;
+        if (y > clip.y2 - o.y1) break;
+        const CtRec &r = s_calTab->r[s_calIdx[i]];
+        const lv_coord_t Y = (lv_coord_t)(o.y1 + y);
+        const bool live = s_calTimeOk && r.start <= s_calNow;
+        calRect(dc, x0, Y, w, CAL_CARD_H, COL_PANEL, 6);
+        calRect(dc, x0, Y, 6, CAL_CARD_H, calModeCol(r.modes), 3);
+        lv_coord_t x = x0 + 16;
+        const lv_coord_t xe = x0 + w - 10;
+        char t[160], u[32];
+        lv_coord_t sw = 0;
+        if (s_calTimeOk) {
+            ctFmtStatus(t, sizeof(t), r, s_calNow);
+            sw = lv_txt_get_width(t, strlen(t), &font_tr_16, 0, LV_TEXT_FLAG_NONE);
+            if (live) calRect(dc, xe - sw - 16, Y + 6, sw + 20, 24, COL_GOOD, 6);
+            calDrawText(dc, xe - sw - 6, Y + 9, sw + 4, &font_tr_16, live ? COL_TEXT : COL_DIM, t);
+            sw += 26;
+        }
+        if (contestStarred(r.id)) { calDrawStar(dc, x, Y + 9); x += CAL_STAR_PX + 6; }
+        calDrawText(dc, x, Y + 7, xe - sw - x, &font_tr_20, (r.flags & CT_F_BIG) ? COL_ACCENT : COL_TEXT, r.name);
+        ctFmtRange(t, sizeof(t), r, calTz());
+        size_t n = strlen(t);
+        ctFmtModes(u, sizeof(u), r.modes);
+        n += snprintf(t + n, sizeof(t) - n, "  ·  %s  ·  ", u);
+        if (n < sizeof(t)) ctFmtBands(t + n, sizeof(t) - n, r.bands);
+        calDrawText(dc, x0 + 16, Y + 35, xe - x0 - 16, &font_tr_16, COL_DIM, t);
+    }
+}
+
+static const lv_coord_t CAL_COLX[6] = {8, 34, 300, 402, 500, 592};
+static const lv_coord_t CAL_COLW[6] = {20, 264, 100, 96, 90, 184};
+
+static void calDrawList(lv_draw_ctx_t *dc, const lv_area_t &o, const lv_area_t &clip) {
+    static const char *head[6] = {"", "YARIŞMA", "BAŞLANGIÇ", "BİTİŞ", "MOD", "BANT"};
+    int i = (int)((clip.y1 - o.y1 - CAL_HEAD_H + s_calScroll) / CAL_ROW_H);
+    if (i < 0) i = 0;
+    for (; i < s_calN; i++) {
+        const int32_t y = CAL_HEAD_H + s_calTop[i] - s_calScroll;
+        if (y > clip.y2 - o.y1) break;
+        const CtRec &r = s_calTab->r[s_calIdx[i]];
+        const lv_coord_t Y = (lv_coord_t)(o.y1 + y), T = Y + 8;
+        calRect(dc, o.x1, Y, CAL_W - CAL_SB_W - 4, CAL_ROW_H - 2, COL_PANEL, 4);
+        if (contestStarred(r.id)) calDrawStar(dc, o.x1 + CAL_COLX[0], Y + 7);
+        char t[100];
+        calDrawText(dc, o.x1 + CAL_COLX[1], T, CAL_COLW[1], &font_tr_16, (r.flags & CT_F_BIG) ? COL_ACCENT : COL_TEXT, r.name);
+        ctFmtWhen(t, sizeof(t), r.start, calTz());
+        calDrawText(dc, o.x1 + CAL_COLX[2], T, CAL_COLW[2], &font_tr_16, s_calTimeOk && r.start <= s_calNow ? COL_GOOD : COL_TEXT, t);
+        ctFmtWhen(t, sizeof(t), r.end, calTz());
+        calDrawText(dc, o.x1 + CAL_COLX[3], T, CAL_COLW[3], &font_tr_16, COL_TEXT, t);
+        ctFmtModes(t, sizeof(t), r.modes);
+        calDrawText(dc, o.x1 + CAL_COLX[4], T, CAL_COLW[4], &font_tr_16, calModeCol(r.modes), t);
+        ctFmtBands(t, sizeof(t), r.bands);
+        calDrawText(dc, o.x1 + CAL_COLX[5], T, CAL_COLW[5], &font_tr_16, COL_DIM, t);
+    }
+    // Başlık en son: üstüne kayan satırları örter
+    calRect(dc, o.x1, o.y1, CAL_W, CAL_HEAD_H, COL_BG, 0);
+    for (int c = 1; c < 6; c++) calDrawText(dc, o.x1 + CAL_COLX[c], o.y1 + 3, CAL_COLW[c], &font_tr_16, COL_DIM, head[c]);
+}
+
+static void onCalDraw(lv_event_t *e) {
+    lv_draw_ctx_t *dc = lv_event_get_draw_ctx(e);
+    lv_area_t o, clip;
+    lv_obj_get_coords(calBox, &o);
+    const lv_area_t *old = dc->clip_area;
+    if (!_lv_area_intersect(&clip, old, &o)) return;
+    dc->clip_area = &clip;
+    if (!s_calN) {
+        lv_draw_label_dsc_t d;
+        lv_draw_label_dsc_init(&d);
+        d.font = &font_tr_20;
+        d.color = COL_DIM;
+        d.align = LV_TEXT_ALIGN_CENTER;
+        d.line_space = 8;
+        lv_area_t a = {(lv_coord_t)(o.x1 + 40), (lv_coord_t)(o.y1 + 100), (lv_coord_t)(o.x2 - 40), o.y2};
+        lv_draw_label(dc, &d, &a, s_calEmpty, nullptr);
+    } else {
+        if (s_calList) calDrawList(dc, o, clip); else calDrawAgenda(dc, o, clip);
+        const int32_t vh = calViewH();
+        if (s_calContentH > vh) {                       // kaydırma çubuğu
+            int32_t bh = vh * vh / s_calContentH;
+            if (bh < 24) bh = 24;
+            const int32_t by = (vh - bh) * s_calScroll / (s_calContentH - vh);
+            calRect(dc, o.x2 - 5, (lv_coord_t)(o.y2 - vh + 1 + by), 5, (lv_coord_t)bh, COL_UNKNOWN, 2);
+        }
+    }
+    dc->clip_area = old;
+}
+
+static bool calScrollTo(int32_t y) {                    // dönen: sınıra dayandı mı
+    int32_t mx = s_calContentH - calViewH();
+    if (mx < 0) mx = 0;
+    const int32_t v = y < 0 ? 0 : y > mx ? mx : y;
+    if (v != s_calScroll) {
+        s_calScroll = v;
+        lv_obj_invalidate(calBox);
+    }
+    return v != y;
+}
+
+// Satır indeksini ve metinleri yeniden kurar (LVGL nesnesi yaratmaz): veri,
+// ayar, süzgeç ya da dakika değişince
+static void calRebuild() {
+    if (!s_calTab || !s_calIdx || !s_calTop) return;
+    const Settings s = settingsGet();
+    ContestInfo inf;
+    contestInfo(&inf);
+    const time_t now = time(nullptr);
+    s_calTimeOk = now > 1700000000;
+    // Saat hiç gelmediyse (internetsiz soğuk açılış) son indirme anına göre listele
+    s_calNow = s_calTimeOk ? (int64_t)now : inf.fetchedAt;
+    s_calF.days = s.ctDays;
+    s_calN = ctViewBuild(*s_calTab, s_calF, s_calNow, calTz(), s_calIdx, CT_MAX_REC, &s_calNoBand);
+    int32_t y = 0, prev = 0;
+    for (int i = 0; i < s_calN; i++) {
+        if (!s_calList) {
+            const int32_t d = ctGroupDay(s_calTab->r[s_calIdx[i]], s_calNow, calTz());
+            if (i && d != prev) y += 10;
+            prev = d;
+        }
+        s_calTop[i] = y;
+        y += s_calList ? CAL_ROW_H : CAL_CARD_H + 6;
+    }
+    s_calContentH = y;
+
+    if (inf.haveData) strlcpy(s_calEmpty, "Bu süzgeçlere uyan yarışma yok", sizeof(s_calEmpty));
+    else if (inf.err[0]) snprintf(s_calEmpty, sizeof(s_calEmpty), "Takvim alınamadı: %s\nKendiliğinden yeniden denenecek", inf.err);
+    else strlcpy(s_calEmpty, g_wifiState != WS_CONNECTED ? "Takvim için Wi-Fi bağlantısı bekleniyor"
+                           : !s_calTimeOk ? "Saat senkronu bekleniyor" : "Takvim indiriliyor...", sizeof(s_calEmpty));
+
+    char b[160];
+    const int di = ctDaysIdx(s.ctDays);
+    size_t k = snprintf(b, sizeof(b), "%d yarışma, %s", s_calN, CT_DAYS_TXT[di < 0 ? 2 : di]);
+    if (s_calNoBand) snprintf(b + k, sizeof(b) - k, " · %d yarışmanın bandı bilinmiyor", s_calNoBand);
+    lv_label_set_text(calFoot, b);
+    const bool stale = inf.haveData && (!s_calTimeOk || (int64_t)now - inf.fetchedAt > 36 * 3600);
+    if (stale) {
+        char w[24];
+        ctFmtWhen(w, sizeof(w), inf.fetchedAt, calTz());
+        snprintf(b, sizeof(b), "Son güncelleme %s%s%s%s", w, inf.err[0] ? " · " : "", inf.err, s_calTimeOk ? "" : " · saat ayarlı değil, kalan süre gösterilmiyor");
+        lv_label_set_text(calStale, b);
+    }
+    showObj(calStale, stale);
+    lv_obj_set_height(calBox, stale ? CAL_H - 18 : CAL_H);
+    lv_obj_update_layout(calBox);
+    calScrollTo(s_calScroll);                           // liste kısaldıysa sınıra çek
+    lv_obj_invalidate(calBox);
+}
+
+static void calBtnsShow() {
+    const bool on[9] = {!s_calList, s_calList, s_calF.mode == CTF_ALL, s_calF.mode == CTF_CW, s_calF.mode == CTF_SSB,
+                        s_calF.mode == CTF_DIG, s_calF.band >= 0, s_calF.big, false};
+    for (int i = 0; i < 9; i++) lv_obj_set_style_bg_color(calBtn[i], on[i] ? lv_color_hex(0x1565C0) : lv_color_hex(0x37474F), 0);
+    char b[24], bt[12] = "hepsi";
+    if (s_calF.band >= 0) ctFmtBands(bt, sizeof(bt), 1UL << s_calF.band);
+    snprintf(b, sizeof(b), "Bant: %s", bt);
+    lv_label_set_text(lv_obj_get_child(calBtn[6], 0), b);
+    lv_label_set_text(lv_obj_get_child(calBtn[8], 0), s_calUtc ? "UTC" : LOCAL_TZ_SHORT);
+}
+
+static void onCalBtn(lv_event_t *e) {
+    const int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i < 2) s_calList = i == 1;
+    else if (i < 6) s_calF.mode = (uint8_t)(CTF_ALL + i - 2);
+    else if (i == 6) {
+        const int nb = sizeof(CAL_BANDS);
+        int k = 0;
+        while (k < nb && CAL_BANDS[k] != s_calF.band) k++;
+        s_calF.band = CAL_BANDS[(k + 1) % nb];
+    } else if (i == 7) s_calF.big = !s_calF.big;
+    else s_calUtc = !s_calUtc;
+    if (i != 8) s_calScroll = 0;                        // Local/UTC'de yer korunur
+    s_calVel = 0;
+    calBtnsShow();
+    calRebuild();
+}
+
+// ---- Ayrıntı penceresi ----
+static void onCalDetail(lv_event_t *e) {
+    lv_obj_t *mbox = lv_event_get_current_target(e);
+    if (lv_msgbox_get_active_btn(mbox) == 0) {          // LVGL görevi (dahili yığın): NVS güvenli
+        if (contestStarToggle(s_calSelId) < 0) notifyPost(NF_SYS, "Yıldız listesi dolu (en çok 32 yarışma)");
+        lv_obj_invalidate(calBox);
+    }
+    lv_msgbox_close_async(mbox);
+}
+
+static void calDetail(const CtRec &r) {
+    strlcpy(s_calSelId, r.id, sizeof(s_calSelId));
+    char l[48], u[48], md[48], bd[100], sp[CT_SPON_MAX], lg[24] = "bilinmiyor", st[48] = "saat ayarlı değil", t[560];
+    ctFmtRange(l, sizeof(l), r, contestLocalOff);
+    ctFmtRange(u, sizeof(u), r, nullptr);
+    ctFmtModes(md, sizeof(md), r.modes);
+    ctFmtBands(bd, sizeof(bd), r.bands);
+    copyNoRecolor(sp, sizeof(sp), r.sponsor[0] ? r.sponsor : "-");
+    if (r.logDue) { ctFmtWhen(lg, sizeof(lg), r.logDue, nullptr); strlcat(lg, " UTC", sizeof(lg)); }
+    if (s_calTimeOk) ctFmtStatus(st, sizeof(st), r, (int64_t)time(nullptr));
+    snprintf(t, sizeof(t), LOCAL_TZ_SHORT ": %s\nUTC: %s%s\nBant: %s\nMod: %s\nDüzenleyen: %s\nLog son tarihi: %s\nDurum: %s", l, u,
+             (r.flags & CT_F_ROLLING) ? "\n(herkes kendi yerel saatinde başlar)" : "", strcmp(bd, "?") ? bd : "bilinmiyor", md, sp, lg, st);
+    static const char *add[] = {"Yıldızla ve hatırlat", "Kapat", ""};
+    static const char *addNoRem[] = {"Yıldızla", "Kapat", ""};           // hatırlatma AYARLAR'da kapalı
+    static const char *del[] = {"Yıldızı kaldır", "Kapat", ""};
+    lv_obj_t *mb = mkMsgbox(r.name, t, contestStarred(r.id) ? del : settingsGet().ctRem ? add : addNoRem, onCalDetail, 640);
+    lv_obj_set_width(lv_msgbox_get_btns(mb), 590);      // varsayılan genişlikte uzun düğme yazısı sığmıyor
+}
+
+// ---- Dokunma: sürükle, savur, seç ----
+static void calFlingTick(lv_timer_t *tm) {
+    s_calVel = s_calVel * 92 / 100;
+    if (!s_calVel || calScrollTo(s_calScroll - s_calVel / 16)) {
+        s_calVel = 0;
+        lv_timer_pause(tm);
+    }
+}
+
+static void onCalTouch(lv_event_t *e) {
+    const lv_event_code_t code = lv_event_get_code(e);
+    lv_indev_t *in = lv_indev_get_act();
+    if (!in) return;
+    if (code == LV_EVENT_PRESSED) {
+        s_calWasFling = s_calVel != 0;                  // savrulurken dokunmak yalnız durdurur
+        s_calVel = s_calMoved = 0;
+        lv_timer_pause(s_calFling);
+    } else if (code == LV_EVENT_PRESSING) {
+        lv_point_t v;
+        lv_indev_get_vect(in, &v);
+        s_calMoved += LV_ABS(v.y) + LV_ABS(v.x);
+        s_calVel = (s_calVel + v.y * 16) / 2;           // 1/16 px, son hareketlerin ortalaması
+        if (s_calMoved > 8 && v.y) calScrollTo(s_calScroll - v.y);
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (s_calMoved > 8) {
+            if (LV_ABS(s_calVel) > 32) lv_timer_resume(s_calFling); else s_calVel = 0;
+            return;
+        }
+        s_calVel = 0;
+        if (code != LV_EVENT_RELEASED || s_calWasFling) return;
+        lv_point_t pt;
+        lv_indev_get_point(in, &pt);
+        lv_area_t o;
+        lv_obj_get_coords(calBox, &o);
+        const int32_t y = pt.y - o.y1 - (s_calList ? CAL_HEAD_H : 0);
+        if (y < 0) return;
+        const int32_t h = s_calList ? CAL_ROW_H : CAL_CARD_H;
+        for (int i = 0; i < s_calN; i++) {
+            const int32_t d = y + s_calScroll - s_calTop[i];
+            if (d < 0) return;
+            if (d < h) { calDetail(s_calTab->r[s_calIdx[i]]); return; }
+        }
+    }
+}
+
+static void buildCalTab(lv_obj_t *tab) {
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_all(tab, 6, 0);
+    const uint32_t cap = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    s_calTab = (CtTable *)heap_caps_calloc(1, sizeof(CtTable), cap);
+    s_calIdx = (uint16_t *)heap_caps_calloc(CT_MAX_REC, sizeof(uint16_t), cap);
+    s_calTop = (int32_t *)heap_caps_calloc(CT_MAX_REC, sizeof(int32_t), cap);
+    if (!s_calTab || !s_calIdx || !s_calTop) {
+        heap_caps_free(s_calTab);
+        s_calTab = nullptr;
+        mkLabel(tab, &font_tr_20, COL_DIM, "Yarışma takvimi: PSRAM ayrılamadı");
+        return;
+    }
+    calStarInit();
+    s_calList = settingsGet().ctView == 1;
+    // Genişlik ve metinler test_font_klavye/test_takvim_metinleri_sigar ile denetlenir
+    static const struct { lv_coord_t x, w; const char *txt; } B[9] = {
+        {0, 82, "Ajanda"}, {86, 62, "Liste"}, {160, 74, "HEPSİ"}, {238, 52, "CW"}, {294, 54, "SSB"}, {352, 94, "DİJİTAL"},
+        {458, 122, ""}, {584, 108, "Büyükler"}, {696, 92, ""},
+    };
+    for (int i = 0; i < 9; i++) {
+        calBtn[i] = mkBtn(tab, B[i].x, 0, B[i].w, 40, B[i].txt, onCalBtn, lv_color_hex(0x37474F), (void *)(intptr_t)i);
+        lv_obj_set_style_pad_hor(calBtn[i], 2, 0);
+        lv_obj_set_style_text_font(lv_obj_get_child(calBtn[i], 0), &font_tr_16, 0);
+    }
+    calBox = lv_obj_create(tab);
+    lv_obj_remove_style_all(calBox);
+    lv_obj_set_pos(calBox, 0, CAL_Y);
+    lv_obj_set_size(calBox, CAL_W, CAL_H);
+    lv_obj_add_flag(calBox, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_clear_flag(calBox, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_SCROLL_CHAIN | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(calBox, onCalDraw, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_add_event_cb(calBox, onCalTouch, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(calBox, onCalTouch, LV_EVENT_PRESSING, nullptr);
+    lv_obj_add_event_cb(calBox, onCalTouch, LV_EVENT_RELEASED, nullptr);
+    lv_obj_add_event_cb(calBox, onCalTouch, LV_EVENT_PRESS_LOST, nullptr);
+    s_calFling = lv_timer_create(calFlingTick, 30, nullptr);
+    lv_timer_pause(s_calFling);
+    calStale = mkLabel(tab, &font_tr_16, COL_FAIR, "");
+    lv_label_set_long_mode(calStale, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(calStale, CAL_W, font_tr_16.line_height);
+    lv_obj_set_pos(calStale, 0, 323);
+    calFoot = mkLabel(tab, &font_tr_16, COL_DIM, "");
+    lv_obj_set_pos(calFoot, 0, 342);
+    calSrc = mkLabel(tab, &font_tr_16, COL_DIM, "Kaynak: contestclock.com (CC BY 4.0)");
+    lv_obj_align(calSrc, LV_ALIGN_TOP_RIGHT, 0, 342);
+    calBtnsShow();
+    calRebuild();
+}
+
+// uiTick'ten: yalnız TAKVİM sekmesi açıkken ve ekran açıkken
+static void calTick(time_t now) {
+    static uint32_t verSeen = 0xFFFFFFFF, setSeen = 0xFFFFFFFF;
+    static time_t   minSeen = 0;
+    static uint8_t  wifiSeen = 0xFF;
+    if (!s_calTab) return;
+    if (s_scrOffGm || lv_tabview_get_tab_act(s_tabview) != TAB_CAL) {
+        if (s_calVel) { s_calVel = 0; lv_timer_pause(s_calFling); }
+        s_calDirty = true;
+        return;
+    }
+    if (g_contestVersion != verSeen) {
+        verSeen = g_contestVersion;
+        contestCopy(s_calTab);
+        s_calDirty = true;
+    }
+    if (g_settingsVersion != setSeen || now / 60 != minSeen || g_wifiState != wifiSeen) s_calDirty = true;
+    if (!s_calDirty) return;
+    s_calDirty = false;
+    setSeen = g_settingsVersion;
+    minSeen = now / 60;
+    wifiSeen = g_wifiState;
+    calRebuild();
+}
+
+// ---------------------------------------------------------------------
 //  Sekmeler arası otomatik gezinme (AYARLAR'dan; varsayılan KAPALI)
 //  Kapalıyken zamanlayıcı YOKTUR (silinir). Açıkken 1 sn'lik zamanlayıcı
 //  lib/autonav kararını uygular: AYARLAR'dayken bekler, dokunulunca 60 sn durur.
@@ -2839,7 +3311,7 @@ static lv_obj_t *mkSection(lv_obj_t *tab, lv_coord_t y, lv_coord_t h, const char
 //   Pil ölçümü            y  696, h 100
 //   Otomatik gezinme      y  804, h 100
 //   Gray line haritası    y  912, h 100
-//   (buildExtSettings: uydu, APRS, bildirim bölümleri; y sırayla artar)
+//   (buildExtSettings: uydu, APRS, bildirim, yarışma takvimi, CAT bölümleri; y sırayla artar)
 //   Kayıtlı Wi-Fi ağları, Web paneli, Durum (en altta)
 #define SET_GAP 8
 
@@ -3001,6 +3473,17 @@ static void onNfTest(lv_event_t *) {
     notifyPost(NF_SYS, "Deneme bildirimi (AYARLAR)");
 }
 
+// ---- Yarışma takvimi (madde 44): süre, açılış görünümü, hatırlatma ----
+static lv_obj_t *ctDd[3];
+
+static void onCtChanged(lv_event_t *) {
+    Settings s = settingsGet();
+    s.ctDays = (uint8_t)CT_DAYS_OPT[lv_dropdown_get_selected(ctDd[0])];   // büyüdüyse çekim görevi ek istek yapar
+    s.ctView = (uint8_t)lv_dropdown_get_selected(ctDd[1]);
+    s.ctRem = CT_REM_OPT[lv_dropdown_get_selected(ctDd[2])];
+    settingsApply(s);
+}
+
 // ---- CAT (Kenwood TS-480), varsayılan KAPALI ----
 static lv_obj_t *catSwitch, *catBaudDd, *catWarnSwitch, *catInfo;
 
@@ -3112,7 +3595,7 @@ static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
     y += 340 + SET_GAP;
 
     // --- Bildirimler ---
-    p = mkSection(tab, y, 150, "Bildirimler (uydu hatırlatması, APRS alarmı)");
+    p = mkSection(tab, y, 150, "Bildirimler (uydu, APRS, yarışma)");
     nfQSwitch = lv_switch_create(p);
     lv_obj_set_pos(nfQSwitch, 0, 34);
     lv_obj_set_size(nfQSwitch, 80, 40);
@@ -3128,6 +3611,23 @@ static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
     nfBlinkCb = mkCheck(p, 0, 96, "Şerit yanıp sönsün", onNfChanged, nullptr);
     mkBtn(p, 330, 88, 260, 40, LV_SYMBOL_BELL "  Deneme bildirimi", onNfTest, lv_color_hex(0x37474F));
     y += 150 + SET_GAP;
+
+    // --- Yarışma takvimi (madde 44) ---
+    p = mkSection(tab, y, 112, "Yarışma takvimi (TAKVİM)");
+    static const char *ctl[3] = {"Süre:", "Açılış görünümü:", "Yıldızlı yarışmayı hatırlat:"};
+    static const char *cto[3] = {"1 hafta\n2 hafta\n1 ay\n2 ay\n3 ay", "Ajanda\nListe", "Kapalı\n1 saat önce\n1 gün önce"};
+    for (int i = 0; i < 3; i++) {
+        l = mkLabel(p, &font_tr_16, COL_DIM, ctl[i]);
+        lv_obj_set_pos(l, i * 250, 30);
+        ctDd[i] = lv_dropdown_create(p);
+        lv_dropdown_set_options_static(ctDd[i], cto[i]);
+        lv_obj_set_pos(ctDd[i], i * 250, 52);
+        lv_obj_set_size(ctDd[i], i == 2 ? 190 : 160, 44);
+        lv_obj_set_style_text_font(ctDd[i], &font_tr_20, 0);
+        lv_obj_set_style_text_font(lv_dropdown_get_list(ctDd[i]), &font_tr_20, 0);
+        lv_obj_add_event_cb(ctDd[i], onCtChanged, LV_EVENT_VALUE_CHANGED, nullptr);
+    }
+    y += 112 + SET_GAP;
 
     // --- CAT (Kenwood TS-480) ---
     p = mkSection(tab, y, 200, "CAT (TS-480)");
@@ -3183,6 +3683,9 @@ static void extShowControls(const Settings &s) {
     if (s.nfQOn) { lv_obj_clear_state(nfQSDd, LV_STATE_DISABLED); lv_obj_clear_state(nfQEDd, LV_STATE_DISABLED); }
     else         { lv_obj_add_state(nfQSDd, LV_STATE_DISABLED);   lv_obj_add_state(nfQEDd, LV_STATE_DISABLED); }
     setChecked(nfBlinkCb, s.nfBlink);
+    lv_dropdown_set_selected(ctDd[0], (uint16_t)LV_MAX(ctDaysIdx(s.ctDays), 0));
+    lv_dropdown_set_selected(ctDd[1], s.ctView);
+    lv_dropdown_set_selected(ctDd[2], (uint16_t)LV_MAX(ctRemIdx(s.ctRem), 0));
     setChecked(catSwitch, s.catOn);
     setChecked(catWarnSwitch, s.catWarn);
     for (uint16_t i = 0; i < sizeof(CAT_BAUDS) / sizeof(CAT_BAUDS[0]); i++)
@@ -3297,7 +3800,7 @@ static void buildSettingsTab(lv_obj_t *tab) {
     lv_obj_set_pos(anSwitch, 0, 40);
     lv_obj_set_size(anSwitch, 80, 40);
     lv_obj_add_event_cb(anSwitch, onAnSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_t *al = mkLabel(p, &font_tr_16, COL_DIM, "SAAT > YAYILIM > DX >\nBANT > UYDU > APRS");
+    lv_obj_t *al = mkLabel(p, &font_tr_16, COL_DIM, "SAAT > YAYILIM > DX > BANT\n> UYDU > APRS > TAKVİM");
     lv_obj_set_pos(al, 92, 38);
     anSliderLbl = mkLabel(p, &font_tr_16, COL_DIM, "Süre:");
     lv_obj_set_pos(anSliderLbl, 330, 50);
@@ -3501,7 +4004,7 @@ static void nfTick() {
             any = true;
         }
         if (any) {
-            const char *sym = last.kind == NF_SAT ? LV_SYMBOL_GPS : last.kind == NF_APRS ? LV_SYMBOL_BELL : LV_SYMBOL_WARNING;
+            const char *sym = last.kind == NF_SAT ? LV_SYMBOL_GPS : last.kind == NF_APRS || last.kind == NF_CONTEST ? LV_SYMBOL_BELL : LV_SYMBOL_WARNING;
             char b[NF_TEXT + 32];
             if (more) snprintf(b, sizeof(b), "%s  %s  (+%d)", sym, last.text, more);
             else      snprintf(b, sizeof(b), "%s  %s", sym, last.text);
@@ -3630,6 +4133,8 @@ static void uiTick(lv_timer_t *) {
     aprsTick(now);                       // APRS sekmesi (açıkken)
     if (!otaRun) amTick();               // APRS haritası (harita görünümünde, dilimli)
     amZoomSaveTick();                    // madde 34: görünümün gecikmeli NVS kaydı
+    calTick(now);                        // TAKVİM sekmesi (açıkken)
+    contestUiTick(now);                  // takvim: flash önbelleği (adım adım) + yıldız hatırlatması
     catTick();                           // CAT: DX satırı (telsiz frekansı/mod + segment)
     nfTick();                            // bildirim şeridi
 }
@@ -3648,18 +4153,19 @@ lv_obj_t *uiCreate() {
     lv_obj_set_size(tv, 800, 424);
     lv_obj_set_style_bg_color(tv, COL_BG, 0);
     lv_obj_t *btns = lv_tabview_get_tab_btns(tv);
-    lv_obj_set_style_text_font(btns, &font_tr_20, 0);
+    lv_obj_set_style_text_font(btns, &font_tr_16, 0);
     // Sekmeler arası kaydırmayı kapat: tablo kaydırmasıyla çakışmasın
     lv_obj_clear_flag(lv_tabview_get_content(tv), LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(tv, onTabChanged, LV_EVENT_VALUE_CHANGED, nullptr);
 
     buildClockTab(lv_tabview_add_tab(tv, "SAAT"));
     buildSolarTab(lv_tabview_add_tab(tv, "YAYILIM"));
-    // 7 sekme x ~114 px: adlar font_tr_20 ile sığar (test_font_klavye/test_sekme_etiketleri_sigar)
+    // 8 sekme x 100 px: adlar font_tr_16 ile sığar (test_font_klavye/test_sekme_etiketleri_sigar)
     buildDxTab(lv_tabview_add_tab(tv, "DX"));
     buildBandPlanTab(lv_tabview_add_tab(tv, "BANT"));
     buildSatTab(lv_tabview_add_tab(tv, "UYDU"));
     buildAprsTab(lv_tabview_add_tab(tv, "APRS"));
+    buildCalTab(lv_tabview_add_tab(tv, "TAKVİM"));
     buildSettingsTab(lv_tabview_add_tab(tv, "AYARLAR"));
 
     // Ortak klavye: üst katmanda, ekranın alt kısmında, başta gizli

@@ -21,9 +21,10 @@ static void test_autonav_dongu() {
     TEST_ASSERT_EQUAL(3, anNextTab(2));    // -> BANT
     TEST_ASSERT_EQUAL(4, anNextTab(3));    // -> UYDU
     TEST_ASSERT_EQUAL(5, anNextTab(4));    // -> APRS
-    TEST_ASSERT_EQUAL(0, anNextTab(5));    // -> SAAT (AYARLAR'a asla)
-    TEST_ASSERT_EQUAL(-1, anNextTab(6));   // AYARLAR: kal
-    TEST_ASSERT_EQUAL(-1, anNextTab(7));
+    TEST_ASSERT_EQUAL(6, anNextTab(5));    // -> TAKVİM (madde 44)
+    TEST_ASSERT_EQUAL(0, anNextTab(6));    // -> SAAT (AYARLAR'a asla)
+    TEST_ASSERT_EQUAL(-1, anNextTab(7));   // AYARLAR: kal
+    TEST_ASSERT_EQUAL(-1, anNextTab(8));
     TEST_ASSERT_EQUAL(-1, anNextTab(-1));
 }
 
@@ -40,8 +41,8 @@ static void test_autonav_sure_ve_duraklama() {
     TEST_ASSERT_FALSE(anShouldAdvance(100000, 59999, 20, 1));
     TEST_ASSERT_TRUE(anShouldAdvance(100000, 60000, 20, 1));
     // AYARLAR'da asla; APRS'ten SAAT'e döner
-    TEST_ASSERT_FALSE(anShouldAdvance(1000000, 1000000, 5, 6));
-    TEST_ASSERT_TRUE(anShouldAdvance(1000000, 1000000, 5, 5));
+    TEST_ASSERT_FALSE(anShouldAdvance(1000000, 1000000, 5, 7));
+    TEST_ASSERT_TRUE(anShouldAdvance(1000000, 1000000, 5, 6));
     // Geçersiz süre sınırlanır (0 -> 5 sn)
     TEST_ASSERT_FALSE(anShouldAdvance(4999, 100000, 0, 2));
     TEST_ASSERT_TRUE(anShouldAdvance(5000, 100000, 0, 2));

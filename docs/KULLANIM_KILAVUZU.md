@@ -19,11 +19,12 @@ Kurulum, derleme ve teknik ayrıntılar için ana [README](../README.md) dosyas�
 7. [BANT sekmesi (bant planı)](#7-bant-sekmesi-bant-planı)
 8. [UYDU sekmesi](#8-uydu-sekmesi)
 9. [APRS sekmesi](#9-aprs-sekmesi)
-10. [AYARLAR sekmesi](#10-ayarlar-sekmesi)
-11. [Web paneli](#11-web-paneli)
-12. [Pil ile kullanım ve güvenlik](#12-pil-ile-kullanım-ve-güvenlik)
-13. [Sık karşılaşılan durumlar](#13-sık-karşılaşılan-durumlar)
-14. [Küçük sözlük](#14-küçük-sözlük)
+10. [TAKVİM sekmesi (yarışmalar)](#10-takvim-sekmesi-yarışmalar)
+11. [AYARLAR sekmesi](#11-ayarlar-sekmesi)
+12. [Web paneli](#12-web-paneli)
+13. [Pil ile kullanım ve güvenlik](#13-pil-ile-kullanım-ve-güvenlik)
+14. [Sık karşılaşılan durumlar](#14-sık-karşılaşılan-durumlar)
+15. [Küçük sözlük](#15-küçük-sözlük)
 
 ---
 
@@ -259,7 +260,23 @@ Başka bir telsizci size (çağrı işaretinize, herhangi bir SSID ile: TA1KE, T
 
 ---
 
-## 10. AYARLAR sekmesi
+## 10. TAKVİM sekmesi (yarışmalar)
+
+**Yarışma (contest)**, belli bir süre içinde olabildiğince çok istasyonla kısa bağlantı kurma etkinliğidir. Hafta sonları bantlar çoğu zaman bir yarışma yüzünden kalabalıktır; bu sekme hangisinin ne zaman ve hangi bantlarda olduğunu gösterir. Yarışmaya katılmasanız da yeni ülkelerle konuşmak için iyi fırsattır.
+
+- **Ajanda:** yarışmalar güne göre kart kart dizilir. Soldaki ince şeridin rengi modu gösterir: mavi CW, sarı SSB, mor dijital, yeşil karışık. Süren yarışmalar en üstte, yeşil **SÜRÜYOR, … kaldı** etiketiyle durur.
+- **Liste:** aynı bilgiler tablo olarak: ad, başlangıç, bitiş, mod, bant. Sürenlerin başlangıcı yeşildir.
+- **HEPSİ / CW / SSB / DİJİTAL:** moda göre süzer. SSB düğmesi FM ve AM'i de gösterir; karışık yarışmalar hepsinde görünür.
+- **Bant:** her dokunuşta sıradaki bandı seçer (hepsi, 160, 80, 40, 20, 15, 10, 6, 2 m). Bandı bildirilmemiş yarışmalar ("?") o sırada gizlenir; kaç tane oldukları altta yazar.
+- **Büyükler:** yalnız çok katılımlı, tanınmış yarışmaları gösterir (adları mavidir).
+- **Local / UTC:** saatleri yerel ya da UTC gösterir. Yarışma kuralları ve loglar UTC'dir.
+- **Yarışmaya dokununca** ayrıntı penceresi açılır: iki saat türü, bantlar, mod, düzenleyen, log gönderme son tarihi. **Yıldızla ve hatırlat** derseniz yarışma başlamadan önce (varsayılan 1 saat) ekranın üstünde bildirim çıkar. En çok 32 yarışma yıldızlanabilir; haftalık yarışmalarda yıldız her tekrar için geçerlidir.
+
+Takvim günde bir kez internetten yenilenir. İnternet yokken son indirilen takvim gösterilir ve sarı bir satırda tarihi yazar. Kesin kurallar ve saatler için yarışmayı düzenleyenin sayfasına bakın.
+
+---
+
+## 11. AYARLAR sekmesi
 
 Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutulara dokununca **Türkçe Q klavye** açılır.
 
@@ -273,21 +290,22 @@ Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutula
 | **Uydu geçişleri** | Gösterilecek gruplar, en düşük tepe açısı, hatırlatmanın kaç dakika önce geleceği. |
 | **APRS-IS** | Aç/kapat, dinleme ve alarm yarıçapı, tekrar alarm süresi, listeden düşme süresi, yalnız hareket edenler. |
 | **Bildirimler** | Gece sessiz aralığı, şeridin yanıp sönmesi, deneme bildirimi. |
-| **Pil ölçümü** | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 12. bölüm). |
+| **Yarışma takvimi** | Ne kadar ilerisinin gösterileceği (1 hafta – 3 ay), sekmenin Ajanda mı Liste mi açılacağı, yıldızlı yarışmaların ne zaman hatırlatılacağı (kapalı, 1 saat, 1 gün önce). Açılış görünümü pano yeniden başlayınca uygulanır. |
+| **Pil ölçümü** | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 13. bölüm). |
 | **Kayıtlı Wi-Fi ağları** | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. |
 | **Web paneli** | Panelin adresi ve ayar şifresini değiştirme. Kutuyu boş bırakıp düğmeye basarsanız (onay sorulur) şifre kaldırılır: web paneli hiç şifre sormaz, ama yedekten ayar yükleme kapanır. |
 | **Durum ve bakım** | IP adresi, sinyal gücü, pano son açılışta neden yeniden başladı ("Son açılış": güç verildi, yazılımla yeniden başlatma, çökme, güç düşmesi...), kurulum portalını açma, yeniden başlatma. |
 
 ---
 
-## 11. Web paneli
+## 12. Web paneli
 
 Pano ile aynı ağdaki bir bilgisayar ya da telefondan tarayıcıyla açabilirsiniz:
 
 - `http://telsiz-panosu.local/` ya da
 - `http://<panonun IP adresi>/` (IP, AYARLAR → Durum bölümünde yazar)
 
-Ekrandaki sekmelerin hepsi burada da var. Ek olarak uydu seçimi, APRS izleme listesi ve son bildirimler buradan yönetilir.
+TAKVİM dışında ekrandaki sekmelerin hepsi burada da var (takvimin yalnız ayarları webdedir). Ek olarak uydu seçimi, APRS izleme listesi ve son bildirimler buradan yönetilir.
 
 - Bilgileri görmek şifresizdir. **Ayar değiştirmek** için web şifresi gerekir (kullanıcı adı `admin`). Şifre gereken bir düğmeye bastığınızda sayfa şifreyi o anda küçük bir pencerede sorar; doğru girerseniz o tarayıcı sekmesi kapanana kadar bir daha sormaz.
 - **Varsayılan web şifresini ilk kullanımda değiştirin:** web panelinde AYARLAR → **Şifre** bölümü (mevcut şifre, yeni şifre, yeni şifre tekrar, Güncelle).
@@ -304,7 +322,7 @@ Ekrandaki sekmelerin hepsi burada da var. Ek olarak uydu seçimi, APRS izleme li
 
 ---
 
-## 12. Pil ile kullanım ve güvenlik
+## 13. Pil ile kullanım ve güvenlik
 
 Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj devresi vardır. Pano USB'den beslenirken pili de şarj eder.
 
@@ -324,7 +342,7 @@ Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj d
 
 ---
 
-## 13. Sık karşılaşılan durumlar
+## 14. Sık karşılaşılan durumlar
 
 | Durum | Ne yapmalı |
 |---|---|
@@ -335,18 +353,20 @@ Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj d
 | Hava durumu "Güncellenemedi" | Geçici bağlantı sorunu; pano birkaç dakika içinde yeniden dener. Son veri ekranda kalır. |
 | Uydu listesi boş | Yörünge verileri açılıştan 1–2 dakika sonra gelir. AYARLAR'da grupların açık olduğunu ve tepe açısı sınırının çok yüksek olmadığını kontrol edin. |
 | APRS listesi boş | APRS-IS varsayılan kapalıdır; AYARLAR'dan açın. Yarıçapı büyütün. |
+| Yarışma takvimi boş | İlk indirme Wi-Fi ve saat geldikten sonra yapılır. "Takvim alınamadı" yazıyorsa pano kendiliğinden yeniden dener. Süzgeç düğmelerini HEPSİ ve "Bant: hepsi" yapın. |
 | Pano kendiliğinden yeniden başladı | AYARLAR → Durum'da "Son açılış" satırına bakın. "Güç düşmesi" ya da "Güç verildi" sık görülüyorsa kabloyu/adaptörü değiştirin; "Çökme" görülüyorsa seri logu saklayıp bildirin. |
 | Wi-Fi değişti | AYARLAR → Kayıtlı Wi-Fi ağları'ndan yeni ağı ekleyin ya da kurulum portalını açın. |
 
 ---
 
-## 14. Küçük sözlük
+## 15. Küçük sözlük
 
 | Terim | Anlamı |
 |---|---|
 | **AOS / LOS** | Uydunun ufukta görünmeye başladığı / kaybolduğu an |
 | **APRS** | Konum ve kısa mesaj paylaşılan paket sistemi |
 | **Beacon** | Yayılım durumunu izlemek için sürekli yayın yapan otomatik verici |
+| **Contest** | Telsiz yarışması: belirli sürede en çok bağlantıyı kurma etkinliği |
 | **CW** | Mors kodu ile yayın |
 | **DX** | Uzak (genelde başka kıtadaki) istasyon ya da bağlantı |
 | **DXpedition** | Nadir bir ülkeye ya da adaya yapılan geçici telsiz yayını gezisi |
@@ -374,6 +394,7 @@ Pano şu ücretsiz kaynakları kullanır. Hepsine teşekkürler:
 - **Open-Meteo** — hava durumu (CC BY 4.0, ticari olmayan kullanım)
 - **hamqsl.com (N0NBH)** — güneş ve yayılım verisi
 - **Celestrak** — uydu yörünge verileri (TLE)
+- **contestclock.com** — yarışma takvimi (CC BY 4.0)
 - **APRS-IS (aprs2.net)** — APRS verisi
 - **DX cluster** — varsayılan sunucu dxc.ve7cc.net
 - **Natural Earth** — dünya haritası (kamu malı)

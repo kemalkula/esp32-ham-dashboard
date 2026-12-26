@@ -12,6 +12,7 @@ Waveshare **ESP32-S3-Touch-LCD-4.3** (800x480 dokunmatik) için amatör telsiz i
 | BANT | IARU Bölge 1 bant planı, Türkiye tahsisi, SSB yan bandı (LSB/USB), FT8 frekansı |
 | UYDU | 24 saatlik uydu geçişleri (SGP4, Celestrak TLE), hatırlatma, Türksat çanak açıları |
 | APRS | APRS-IS'ten yakındaki istasyonlar (yalnız dinleme), yaklaşma alarmı |
+| TAKVİM | DX yarışma takvimi (contestclock.com): ajanda ve liste, mod/bant süzgeci, yıldızlı yarışma hatırlatması |
 | AYARLAR | İstasyon bilgileri (Türkçe Q klavye), Wi-Fi ağları, ekran koruyucu, parlaklık, bildirimler |
 
 **Yeni başlayanlar için:** [Kullanım kılavuzu](docs/KULLANIM_KILAVUZU.md): her ekranın ne gösterdiği, SFI/A/K değerlerinin anlamı, LSB/USB, uydu ve APRS kullanımı, pil güvenliği.
@@ -43,6 +44,7 @@ Bu projenin kodu **MIT lisansı** ile dağıtılır (bkz. [LICENSE](LICENSE)). K
 | [Hamlib](https://github.com/Hamlib/Hamlib) `rigs/kenwood/kenwood.c`, `ts480.c` | LGPL-2.1 (yalnız okundu, kod alınmadı) | TS-480 CAT komut biçimlerinin doğrulanması (`lib/cat480`) |
 | [Open-Meteo](https://open-meteo.com/) | Veri CC BY 4.0, ücretsiz API yalnız ticari olmayan kullanım | Hava durumu (atıf ekranda) |
 | [hamqsl.com](https://www.hamqsl.com/) (N0NBH) | Kamuya açık XML | Güneş ve yayılım verisi |
+| [contestclock.com](https://contestclock.com/) | Veri **CC BY 4.0** | Yarışma takvimi (atıf TAKVİM sekmesinin altında: "Kaynak: contestclock.com (CC BY 4.0)"); günde en çok bir başarılı istek |
 | [Celestrak](https://celestrak.org/) | Kamuya açık GP verisi | Uydu TLE'leri |
 | [AD1C Country Files](https://www.country-files.com/) (cty.dat) | Kullanım koşulları için kaynağa bakın | `lib/ctydb` önek → ülke tablosu |
 | APRS-IS ([aprs2.net](http://www.aprs2.net/)) | Yalnız dinleme (`pass -1`) | APRS verisi |
@@ -203,6 +205,8 @@ telsiz-panosu/
 ├─ lib/notify/             ortak bildirim halkası, gece sessiz kararı, tekrar bekleme (cooldown), UTF-8 kısaltma
 ├─ lib/aprsmsg/            APRS mesajları: alıcı eşleme, ayrıştırma, tekrar eleme, ack hız sınırı, ack satırı, GÖNDERME İZNİ (madde 32)
 ├─ lib/otachk/             OTA ön denetimleri: ESP uygulama başlığı (0xE9, segment, çip), boyut, ilerleme (madde 38)
+├─ lib/contest/            yarışma takvimi: akış JSON ayrıştırıcı, tarih, süzgeç, gün grupları, metinler, yıldız/hatırlatma,
+│                          önbellek paketi (CRC, iki yuva), istek aralığı (madde 44)
 ├─ lib/webcfg/             web şifresi kuralları (boş = şifresiz, 4-32, tehlikeli işlem), yedek JSON ayrıştırıcı
 ├─ lib/rstlog/             açılış nedeni Türkçe metinleri, son 5 açılış halka listesi
 ├─ tools/gen_fonts.ps1     Türkçe fontları üretir (lv_font_conv)
@@ -231,6 +235,7 @@ telsiz-panosu/
 │  ├─ test_notify/         halka, sessiz aralık, cooldown, UTF-8 kısaltma
 │  ├─ test_aprsmsg/        alıcı eşleme (TA1KEA/TA1KE1 ret), msgno, ack/rej, süzgeç, tekrar, hız sınırı, gönderme izni, logresp
 │  ├─ test_otachk/         uygulama başlığı, boyut, yüzde
+│  ├─ test_contest/        parçalı/kesik/bozuk JSON, kaçışlar, yıl geçişi, Local gün sınırı, süzgeç, önbellek, hatırlatma
 │  ├─ test_webcfg/         web şifresi kuralları, yedek JSON ayrıştırıcı (kaçış, bozuk girdi, sınır), açılış nedeni listesi
 │  └─ test_web_js/         web sayfası JS'i (node): saf fonksiyonlar, kimlikler, yetkili istek akışı, yedek
 └─ src/
@@ -248,6 +253,7 @@ telsiz-panosu/
    ├─ splash.h/.cpp        açılış ekranı: solda bayrak, sağda çağrı işareti / ad soyad / e-posta
    ├─ sat.h/.cpp           uydu: TLE deposu (PSRAM), "sat" hesap görevi (PSRAM yığını), hatırlatma
    ├─ cat.h/.cpp           CAT (TS-480) görevi (PSRAM yığını, UART1, varsayılan kapalı), onaylı QSY kuyruğu
+   ├─ contest_cal.h/.cpp   yarışma takvimi deposu (PSRAM), flash önbelleği, yıldızlar (NVS), hatırlatma
    ├─ aprs_is.h/.cpp       APRS-IS dinleme görevi (PSRAM yığını), istasyon tablosu, yaklaşma alarmı
    ├─ fonts/               Türkçe glifli Montserrat Medium (16/20/24/28 px; 48 px yalnız rakam, A-Z, / ve °)
    │                       + Montserrat Bold (font_trb_48/28: - . / 0-9 : A-Z; font_trb_140: - 0-9 :)
@@ -320,6 +326,10 @@ Görev yerleşimi: LVGL, Arduino `loop()` içinde çekirdek 1'de ve özyinelemel
 | CAT (TS-480) açık | `catOn` | **kapalı** | AYARLAR → CAT (TS-480), web |
 | CAT seri hız | `catBaud` | 9600 | AYARLAR → CAT (TS-480), web (4800 ... 115200) |
 | Bant dışı QSY uyarısı | `catWarn` | **açık** | AYARLAR → CAT (TS-480), web (kapatırken onay) |
+| Takvim süresi | `ctDays` | 31 gün (7, 14, 31, 62, 92) | AYARLAR → Yarışma takvimi, web |
+| Takvim açılış görünümü | `ctView` | 0 = Ajanda (1 = Liste) | AYARLAR → Yarışma takvimi, web |
+| Yıldızlı yarışma hatırlatması | `ctRem` | 60 dk (0 = kapalı, 1440 = 1 gün) | AYARLAR → Yarışma takvimi, web |
+| Yıldızlı yarışmalar | `ctStar` (blob) | boş, en çok 32 | TAKVİM → yarışma penceresi (yedeğe girmez) |
 
 **Ekran parlaklığı (yazılım karartması — gerçek arka ışık kısma DEĞİL):** bu kartta (ESP32-S3-Touch-LCD-4.3, "B" olmayan) arka ışık, CH422G IO genişleticinin EXIO2 çıkışıyla MP3302 arka ışık sürücüsünün DISP/EN ucuna bağlıdır (Waveshare belgesi: "EXIO2 | DISP | Backlight enable pin") ve yalnız **açık/kapalı** olabilir; PWM ile sürülebilen bir uç yoktur (CH422G'nin çıkışları PWM üretmez; I2C ile hızlı aç/kapa titreşir ve dokunmatikle aynı hattı tıkar, denenmedi). Bu yüzden kaydırıcı, ekranın en üst sistem katmanına (`lv_layer_sys`) konan tıklanamaz, yarı saydam siyah bir örtünün saydamlığını değiştirir: %100'de örtü gizlidir (ek çizim yükü yok), %30'da %70 siyahtır (en düşük değer okunabilir kalsın diye alt sınır). Dokunmalar örtüden geçer; klavye ve ileti kutuları da kararır. **Arka ışık her zaman tam parlaklıkta yanar: güç tüketimi ve ısınma değişmez, gece kör eden parlama yalnız kısmen azalır.** Gerçek kısma isteniyorsa "B" sürümü kart (PWM'li arka ışık) ya da donanım değişikliği gerekir.
 
@@ -328,7 +338,7 @@ Görev yerleşimi: LVGL, Arduino `loop()` içinde çekirdek 1'de ve özyinelemel
 **Ekran klavyesi (Türkçe Q):** `lv_keyboard_set_map` ile küçük/büyük harf haritaları değiştirildi (`lib/trkb`):
 `1# q w e r t y u ı o p ğ ü ⌫` / `ABC a s d f g h j k l ş i ↵` / `_ - z x c v b n m ö ç . , @` / `⌨ ← boşluk → ✓`. "ABC" büyük harfe geçer (i → İ, ı → I), "abc" geri döner; "1#" LVGL'in sayı/sembol sayfasıdır. Düğmeler `font_tr_20` ile çizilir (Türkçe glifler + simgeler). Çağrı işareti, lokatör, cluster girişi/sunucusu ve DX çağrı filtresi kutuları `lv_textarea_set_accepted_chars` ile yalnız ASCII kabul eder (Türkçe harfe basılırsa kutuya yazılmaz); kaydederken de `callValid` / `locValid` / `hostValid` ile denetlenir. Web şifresi yalnız ASCII olabilir (HTTP Basic'te ASCII olmayan şifreyi tarayıcılar farklı kodlar). Klavye 230 px yüksekliktedir; AYARLAR'da odaklanan kutu, başlık etiketiyle birlikte sekmenin en üstüne kaydırılır (klavyenin üstünde 144 px açık alan).
 
-**Otomatik gezinme:** açıkken SAAT → YAYILIM → DX → BANT → UYDU → APRS arasında seçilen sürede döner (2026-12-06'dan beri sekme adları kısaldı, yedi sekme tek satıra sığsın); AYARLAR'a hiç geçmez, AYARLAR açıkken bekler; ekrana dokunulunca 60 sn duraklar; klavye açıkken ilerlemez. Kapalıyken hiçbir zamanlayıcı yoktur.
+**Otomatik gezinme:** açıkken SAAT → YAYILIM → DX → BANT → UYDU → APRS → TAKVİM arasında seçilen sürede döner (2026-12-06'dan beri sekme adları kısaldı, yedi sekme tek satıra sığsın); AYARLAR'a hiç geçmez, AYARLAR açıkken bekler; ekrana dokunulunca 60 sn duraklar; klavye açıkken ilerlemez. Kapalıyken hiçbir zamanlayıcı yoktur.
 
 **Çoklu Wi-Fi:** açılışta tarama yapılır; kayıtlı ağlardan görülenler sinyal gücüne (RSSI) göre, görülmeyenler en son eklenene göre, `config.h` ağı en sonda denenir. Hiç ağ yoksa portal açılır. Portaldan girilen ağ listeye eklenir (liste doluysa en eski çıkar).
 
@@ -415,7 +425,7 @@ Wi-Fi bağlanınca `http://<IP>/` veya `http://telsiz-panosu.local/` (mDNS; Wind
 | `/api/weather` | GET | Open-Meteo: anlık sıcaklık, hissedilen, WMO kodu + Türkçe metin, nem, rüzgar (km/s, derece, pusula), basınç, bugünün en düşük/en yüksek ve yağış olasılığı, sonraki 4 x 3 saat (her birinde `isDay`); şimdiki durum ve her saat için `icon` (ör. `partly-night`) ve `emoji`; `fetchedAt`, `error`, `attribution` |
 | `/api/spots?band=20&call=JA&mode=FT8` | GET | Filtreli spotlar (ülke, segment, mod, yön, mesafe) |
 | `/api/bandplan` , `/api/bandplan?band=20m` | GET | Bant listesi / bandın segmentleri ve TR tahsisi |
-| `/api/settings` | GET / POST* | Ayarlar (şifresiz) / değiştir (`newpass` ile web şifresi, yalnız ASCII; `opname`, `opmail` açılış ekranı bilgisi, gönderilirse doğrulanır, boş = temizle; `bright` yazılım parlaklığı %30-100, sınır dışı kırpılır; `ssMin` 0-60, `ntOn` 0/1, `ntStart`/`ntEnd` "SS:DD" (geçersiz -> 400); `batOn` 0/1; `clockView` 0/1/2 (cihazda saate dokunmakla aynı ayar; web sayfası artık şifresiz `/api/clockview` kullanır); `call`/`clog` yalnız A-Z 0-9 / -, `chost` harf/rakam/. -). `newpass` boş = şifreyi kaldır (0 ya da 4-32). Hatada 400 + `error` ("Alan adı: ...") ve `field` (anahtar); hiçbir alan yazılmaz. GET ayrıca `authOn` ve `resetLog` (son 5 açılış, en yeni ilk: `code`, `text`, `t` UTC sn, 0 = saat yok, `fault`) döner Madde 32: `aprsPass=0..32767` APRS-IS passcode kaydeder, `aprsPassClear=1` siler; değer HİÇBİR yanıtta dönmez, yalnız `aprsPassSet` true/false. Madde 38: GET yanıtında `otaPart`, `otaState`, `otaMax` |
+| `/api/settings` | GET / POST* | Ayarlar (şifresiz) / değiştir (`newpass` ile web şifresi, yalnız ASCII; `opname`, `opmail` açılış ekranı bilgisi, gönderilirse doğrulanır, boş = temizle; `bright` yazılım parlaklığı %30-100, sınır dışı kırpılır; `ssMin` 0-60, `ntOn` 0/1, `ntStart`/`ntEnd` "SS:DD" (geçersiz -> 400); `batOn` 0/1; `clockView` 0/1/2 (cihazda saate dokunmakla aynı ayar; web sayfası artık şifresiz `/api/clockview` kullanır); `call`/`clog` yalnız A-Z 0-9 / -, `chost` harf/rakam/. -). `newpass` boş = şifreyi kaldır (0 ya da 4-32). Hatada 400 + `error` ("Alan adı: ...") ve `field` (anahtar); hiçbir alan yazılmaz. GET ayrıca `authOn` ve `resetLog` (son 5 açılış, en yeni ilk: `code`, `text`, `t` UTC sn, 0 = saat yok, `fault`) döner Madde 32: `aprsPass=0..32767` APRS-IS passcode kaydeder, `aprsPassClear=1` siler; değer HİÇBİR yanıtta dönmez, yalnız `aprsPassSet` true/false. Madde 38: GET yanıtında `otaPart`, `otaState`, `otaMax`. Takvim: `ctDays`, `ctView`, `ctRem` |
 | `/api/backup` | GET* | Ayar yedeği (düz JSON: `app`, `ver`=1, `saved` ve ayar alanları; şifre, Wi-Fi, APRS-IS passcode YOK). Şifre boşsa serbest |
 | `/api/restore` | POST* | Gövde: yedek JSON (`Content-Type: application/json`, en çok 8 KB). Şifre boşken **403**. Alanlar `/api/settings` doğrulayıcısından geçer; bilinmeyen alan yok sayılır; hata -> 400 + `field`; yanıt `applied` (yazılan alan sayısı) |
 | `/api/clockview` | POST (şifresiz) | Yalnız SAAT görünümü: `clockView=0/1/2` (0 iki saat, 1 yalnız UTC, 2 yalnız yerel; `parseUIntRange`, başka değer 400). Başka hiçbir ayarı değiştirmez. Görünüm hemen uygulanır (cihaz ekranı da), NVS'e son değişiklikten **3 sn sonra** ve yalnız kayıtlıdan farklıysa yazılır (art arda tıklamada flash aşınmaz; `lib/dispset` `DeferSave`, yazımı web görevi yapar). Yanıt `{"ok":true,"clockView":n}` (2026-12-07) |
@@ -522,6 +532,8 @@ unall.ps1` 388 test 0 hata (yeni: `test_wifilist/test_tarama_tekillestirme`, `te
 
 **APRS mesajları + ack, cihazda APRS harita zoom, Wi-Fi ile güncelleme (2026-12-11, madde 32, 34, 38):** `pio run` **SUCCESS**, statik RAM **60 964 B** (%18.6; +224 B: madde 32 +152 B, madde 34 + 38 +72 B), Flash **1 929 595 B** (%29.4; +20 948 B: `lib/aprsmsg`, `Update` kütüphanesi, web sayfası, OTA penceresi). Çalışma anında: mesaj listesi ~3,5 KB + tekrar eleme ~1 KB + metin tamponu 6 KB **PSRAM**'de; OTA sırasında `Update` kütüphanesinin 4 KB sektör tamponu dahili RAM'den (yalnız yükleme süresince). Kendi dosyalarımızda derleyici uyarısı yok (yalnız LVGL başlığının bilinen `-Wdeprecated-enum-enum-conversion` uyarısı). Host testleri: **469 test, 0 hata** (yeni `test_aprsmsg` 14, `test_otachk` 3, `test_aprsmap` +4; MSVC + ASan; web JS 17 test).
 
+**DX yarışma takvimi (2026-12-26, madde 44):** `pio run` **SUCCESS**, statik RAM **61 524 B** (%18.8), Flash **1 953 335 B** (%29.8). Çalışma anında ~250 KB **PSRAM** (üç tablo, ayrıştırıcı, satır dizini). Kendi dosyalarımızda derleyici uyarısı yok. Host testleri: **513 test, 0 hata** (yeni `test_contest` 20, MSVC + ASan; web JS 18). Ekran ayrıca gerçek LVGL 8.3 ile bilgisayarda çizdirilip düğme ve metin sığması gözle denetlendi.
+
 ### Font ve ülke tablosu üretimi
 
 ```powershell
@@ -560,6 +572,7 @@ Bunun için PATH'te `gcc`/`g++` olmalı (ör. MSYS2 UCRT64 veya w64devkit). Derl
 - **SAAT:** büyük UTC ve Local (UTC+3) saati (kalın 48 px font; bir bloğa dokununca yalnız o saat kalın 140 px, tekrar dokununca iki saat — seçim NVS'te), gün adı ve tarih, yılın kaçıncı günü, NTP durumu. Altında istasyon lokatörü için **gün doğuşu/batışı** (TA ve UTC) ve **GÜNDÜZ / GRAY LINE / GECE** durumu (güneş yüksekliği -6°..+6° arası gray line) ile anlık güneş yüksekliği. Altta **hava durumu paneli** (eski bant planı şeridinin yeri; 760 x 124 px, tüm satırlar sabit konumda, kırpılma yok): solda hava ikonu (2026-12-06) ve büyük anlık sıcaklık, hava durumu (WMO kodundan kısa Türkçe metin: Açık, Az bulutlu, Parçalı bulutlu, Kapalı, Sis, Çisenti, Yağmur, Sağanak, Kar, Gök gürültülü ...; renkli: sarı açık, gri bulutlu, mavi yağmur, beyaz kar, mor fırtına) ve hissedilen sıcaklık; ortada bugünün en düşük / en yüksek sıcaklığı, bugünkü en yüksek yağış olasılığı, rüzgar (km/s ve Türkçe 8 yönlü pusula: K, KD, D, GD, G, GB, B, KB; rüzgarın geldiği yön), nem ve basınç (hPa, deniz seviyesi); sağda sonraki 4 x 3 saat (saat, sıcaklık, yağış olasılığı, küçük hava ikonu; 2026-12-06 öncesi renk çubuğu); en altta son güncelleme saati ve "Kaynak: Open-Meteo (CC BY 4.0)" atfı. Veri 15 dk'da bir yenilenir; çekim başarısız olursa son veri kalır ve alt satır kırmızıyla "Güncellenemedi: ... · son veri SS:DD" yazar, hiç veri yoksa "Hava durumu alınamadı: ...". 1 saatten eski veride "(eski)" eklenir. Konum AYARLAR'daki lokatörden (KN41GX ≈ 41.98 K, 28.54 D); lokatör değişince hava durumu hemen yenilenir.
 - **UYDU (2026-12-06):** 24 saatlik geçiş listesi, Türk GEO uyduları için çanak yönü; bkz. "Uydu geçişleri".
 - **APRS (2026-12-06):** yakındaki APRS istasyonları (yalnız dinleme, varsayılan kapalı); bkz. "APRS-IS ve bildirimler". **Harita / Liste** düğmesiyle lokatöre göre ortalanmış harita; bkz. "APRS haritası".
+- **TAKVİM (2026-12-26):** DX yarışma takvimi, ajanda ya da liste; bkz. "Yarışma takvimi". Sekme sayısı 8 olduğu için sekme adları 20 yerine 16 px yazılır.
 - **YAYILIM:** 2026-12-06'dan beri solda gray line haritası, kutucuklar sağda dikey sütunda (bkz. "Gray line haritası"). SFI, SN, A, K, X-ray kutuları (renk kodlu; hamqsl sayı yerine "No Report" gibi bir metin gönderirse kutu gri `--` gösterir, gerçek 0 değeri renkli `0` kalır), 80-40 / 30-20 / 17-15 / 12-10 m için gündüz ve gece bant durumu (Good yeşil, Fair sarı, Poor kırmızı), veri zamanı ve hata durumu.
 - **DX CLUSTER:** bant filtresi (HEPSİ, 160...6, 4, 2 m, 70 cm), **çağrı işareti filtresi** (alt dize, ekran klavyesi), **mod filtresi** (HEPSİ / CW / SSB / DİJİTAL / FT8; FT8 = yorumda FT8 ya da FT8 frekansının ±3 kHz'i, DİJİTAL FT8'i de kapsar); üç filtre VE ile birleşir. Tablo: UTC, kHz, DX, **ÜLKE** (cty.dat öneki), **YÖN/MESAFE** (KN41GX'ten büyük daire, ör. `37° 2150km`; spot yorumunda lokatör varsa o kullanılır), SEG, spotter, yorum. SEG, spot frekansının IARU R1 bant planındaki segmentidir: `CW`, `DIG` (dar bant/dijital), `SSB` (tüm modlar, ses segmenti), `ALL`, `BCN` (beacon), `SAT`, `FM`, `RPT` (röle), `ATV`, `GRD` (koruma kanalı); planda karşılığı yoksa boş. Not: FT8 7.074 R1 planında SSB segmentine düşer, tabloda bu yüzden `SSB` görünür. En yeni spot üstte durur, son 60 spot tutulur; tablo yeni spot geldikçe en çok saniyede bir yenilenir. Bağlantı koparsa 5 s'den 120 s'ye kadar artan aralıklarla yeniden bağlanır. **CAT açıkken (2026-12-06):** filtrelerin altında telsizin frekansı, modu ve bant planı segmenti (TR durumu ile) görünür; bir spota dokununca Evet/Hayır onaylı QSY penceresi açılır (bkz. "CAT kontrolü").
 - **BANT PLANI:** üstte bant düğmeleri (160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6, 2m, 70cm; açılışta 20 seçili), altında seçili bandın kaydırılabilir segment tablosu: MHz aralığı, en büyük bant genişliği (BW; `-` = belirtilmemiş/sınırsız), tür etiketi ve kullanım (CW, dar bant dijital, SSB, beacon, uydu, röle giriş/çıkış, aktivite merkezleri). Üstteki bilgi satırında bant sınırları, SSB yan bandı (`lib/bandplan` `bpSsbSideband`: 10 MHz altı LSB, üstü USB, 60 m USB, 30 m ve 630 m `yok`; web'de `/api/bandplan?band=..` `ssb` alanı) ve o bandın FT8 frekansı yer alır.
@@ -614,6 +627,20 @@ Bunun için PATH'te `gcc`/`g++` olmalı (ör. MSYS2 UCRT64 veya w64devkit). Derl
 Listeye alınmayanlar: **NOAA-15/18/19** (2025'te emekliye ayrıldıkları bilgisiyle; bu çalışmada çevrimiçi yeniden doğrulanmadı), **SO-131 / SO-132** (Celestrak'ta NORAD kaydı bulunamadı), **GRIZU-263A** (Celestrak'ta veri yok, yörüngeden düşmüş). Liste `lib/satpass/src/satpass.cpp` `SAT_CATALOG` içinde; sırası NVS bit maskesinin sırasıdır, **sona ekleyin, araya eklemeyin**. Maske kaydedilirken katalog uzunluğu da `satCnt` anahtarına yazılır; açılışta katalog büyümüşse (`spMigrateOnMask`) yalnız yeni uyduların varsayılan-açık bitleri eklenir, eski seçimler değişmez (`satCnt` yoksa eski kayıt 17 uyduluk sayılır).
 
 Doğrulama: `test_satpass` SGP4 ile Türksat 4A için az 160,30° / el 39,64°, küresel GEO formülüyle 160,31° / 39,61° (fark < 0,05°); ISS için 24 saatte 7 geçiş (`test/fixtures/celestrak_tle_2026-12-06.txt`).
+
+## Yarışma takvimi
+
+- **Kaynak:** `https://contestclock.com/api/contests?from=...&to=...` (JSON, CC BY 4.0; adres `CONTEST_URL`). Aralık bugünden 6 gün öncesi (süren yarışmalar için) ile seçilen sürenin sonu. User-Agent `TelsizPanosu/1.0 (ESP32)`, kişisel bilgi yok.
+- **İstek sıklığı:** 24 saatte en çok bir başarılı istek; süre ayarı büyütülürse bir ek istek. Hata olursa 5, 15, 60, 180, 360 dk sonra; sunucu reddederse (401/403/429/451) 12 saat sonra. Saat senkronu yoksa istek yapılmaz.
+- **Görev:** `src/net.cpp` "fetch" görevi, solar, hava ve TLE'den sonra SIRAYLA (iki TLS hiç birlikte açılmaz); OTA sürerken başlamaz, OTA başlarsa yarıda bırakır. Yanıt (1 ay ~140 KB) belleğe alınmaz, `lib/contest` akış ayrıştırıcısı parça parça işler. Kesik ya da bozuk yanıtta eski takvim kalır.
+- **Bellek:** kayıt başına 192 B, en çok 400 yarışma (fazlası kesilir, seri loga yazılır); üç tablo ~230 KB, hepsi PSRAM.
+- **Çevrimdışı:** son takvim flash'ta saklanır. Varsayılan bölümleme tablosunun `spiffs` alanı **ham** kullanılır (dosya sistemi ve biçimlendirme yok), iki 128 KB yuva dönüşümlü yazılır, CRC'li başlık en son yazılır; yarım kalan yazımda öbür yuva geçerlidir. Yazım LVGL görevinde (dahili yığın), 250 ms'de bir 4 KB, günde en çok bir kez ve yalnız içerik değiştiyse; OTA sırasında bekler. 1 aylık takvim ~6 KB (2 sektör), 3 aylık ~20 KB. **Bu alanı başka bir şey için (SPIFFS/LittleFS) kullanmayın.**
+- **Ekran:** Ajanda (güne göre kartlar) ve Liste. Süren yarışma bugünün altında, yeşil "SÜRÜYOR, 23 sa kaldı". Sol şerit mod rengi: CW mavi, SSB sarı, dijital mor, karışık yeşil. Büyük yarışmaların adı mavi. Kart başına LVGL nesnesi yoktur; tek nesne yalnız görünen satırları çizer ve kaydırmayı kendisi yapar (3 aylık ajanda ~17 000 px, LVGL'in 16 bit koordinatı yetmez).
+- **Süzgeçler:** SSB düğmesi AM ve FM'i de (sesli modlar), DİJİTAL düğmesi Digital, RTTY, FT8/FT4'ü gösterir; "Mixed" her süzgeçten geçer. Bant seçiliyken bandı bildirilmemiş yarışmalar gizlenir, alt satır sayısını yazar. Bandı bilinmeyenlerde "?" görünür.
+- **Büyükler:** `lib/contest/src/contest.cpp` içindeki 52 kimlikli sabit tablo. Kimlikler kaynağın bir yıllık verisinde tek tek doğrulandı; **hangi yarışmaların "büyük" sayılacağı geliştirme sırasında seçildi, gözden geçirilmeli.**
+- **Yıldız ve hatırlatma:** yıldız yarışmanın kimliğine bağlıdır (gelecek yılın aynı yarışması ve haftalık yarışmaların her tekrarı da yıldızlıdır), en çok 32. Her başlangıç için bir kez bildirim şeridi; pano geç açılırsa yarışma başlamadıysa yine gösterilir, yeniden açılışta tekrarlanmaz.
+- **Metinler:** fontta olmayan harfler karşılığıyla (á → a), karşılığı yoksa `?` ile yazılır.
+- Yarışma kuralları ve saatleri için düzenleyenin sayfası esastır.
 
 ## APRS-IS ve bildirimler
 
@@ -1014,6 +1041,18 @@ Web denemelerini bilgisayarda ve telefonda yapın; tarayıcı geliştirici araç
 191. **OTA ekran (madde 38):** yükleme sırasında ekran titremesi/kayması olursa not edin (flash yazımı PSRAM'deki çerçeve tamponuyla aynı veri yolunu kullanır); yükleme bitip kart yeniden başladıktan sonra görüntü düzgün olmalı.
 192. **Rollback (madde 38):** OTA bitip kart yeniden başlarken, Wi-Fi bağlanmadan (ör. modemi kapatıp) kartın gücünü kesip verin → kart önceki sürümle açılmalı (seri logda önyükleyici geri dönüşü, web'de eski bölüm). Modem açıkken normal açılışta geri dönüş olmamalı.
 193. **USB yükleme ve portal (madde 38):** OTA'dan sonra `pio run -t upload` ile USB yüklemesi çalışmalı (bkz. "Bölümlendirme" notu). Kurulum portalı açıkken web paneli (ve OTA) erişilemez.
+194. **Takvim ilk açılış (madde 44):** Wi-Fi bağlandıktan sonra TAKVİM sekmesinde "Takvim indiriliyor..." → liste. Seri logda `[TAKVIM] OK ... yarisma` ve `[TAKVIM] Onbellek yazimi: tamam`; "en uzun adim" değerini not edin.
+195. **Sekme çubuğu (madde 44):** 8 sekme adı 16 px ile okunuyor ve dokunması rahat mı; AYARLAR yazısı kesilmiyor.
+196. **Kaydırma (madde 44):** 3 ay seçiliyken ajandada hızlı kaydırma akıcı mı, en alta ve en üste ulaşılıyor mu; savrulurken dokunmak yalnız durduruyor, pencere açmıyor.
+197. **Titreme (madde 44):** önbellek yazılırken (ilk indirmeden hemen sonra birkaç saniye) ekranda kayma/titreme var mı.
+198. **Süzgeçler (madde 44):** CW / SSB / DİJİTAL, Bant (hepsi, 160 ... 2 m), Büyükler, Local/UTC. Bant seçiliyken alt satırda "n yarışmanın bandı bilinmiyor".
+199. **Birkaç yarışmayı karşılaştırın (madde 44):** ad, başlangıç, bitiş (Local = UTC+3) ve bant, kaynak sitedekiyle aynı.
+200. **Ayrıntı ve yıldız (madde 44):** karta dokununca pencere; "Yıldızla ve hatırlat" → yıldız görünür, kart yeniden başlayınca kalır; "Yıldızı kaldır" çalışır.
+201. **Hatırlatma (madde 44):** hatırlatma "1 gün önce" iken 24 saat içinde başlayacak bir yarışmayı yıldızlayın → birkaç saniyede bildirim şeridi, yalnız bir kez; kartı yeniden başlatınca tekrarlanmaz.
+202. **Çevrimdışı (madde 44):** modem kapalıyken kartı yeniden başlatın → son takvim görünür, sarı "Son güncelleme ... saat ayarlı değil" satırı var, kalan süre yazmaz. Açılış logunda `[TAKVIM] Onbellek: ... (n ms)` değerini not edin.
+203. **Ayarlar (madde 44):** süre, açılış görünümü, hatırlatma cihazdan ve webden değişiyor, iki tarafta aynı; yedek dosyasında `ctDays`, `ctView`, `ctRem` var ve geri yükleniyor. Süreyi 1 aydan 3 aya alınca bir ek indirme yapılır, geri alınca yapılmaz.
+204. **Dahili RAM (madde 44):** seri logda `takvim` etiketli bellek satırı; en düşük dahili boş değer önceki sürümle (~139 KB) karşılaştırılmalı.
+205. **OTA ile birlikte (madde 44):** takvim indirildikten hemen sonra OTA başlatın → OTA sorunsuz bitmeli, takvim sonraki açılışta görünmeli.
 
 ## Yapılacaklar (kullanıcının seçtikleri, 2026-12-04)
 
@@ -1199,6 +1238,7 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
 38. ~~**Wi-Fi üzerinden güncelleme (OTA)**~~ **yapıldı (2026-12-11), kartta doğrulanacak** (test listesi, madde 188-193): `POST /api/ota` (multipart), şifre boşken 403, portalda kapalı, `lib/otachk` başlık/boyut denetimi (`test_otachk` 3 test), web görevinde (dahili yığın) `Update` ile yazım, ekranda ilerleme, yükleme sırasında harita ve TLS çekimleri bekler. Rollback: çerçevede `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` bulundu; `verifyRollbackLater()` + ekran/Wi-Fi sonrası `esp_ota_mark_app_valid_cancel_rollback()`. Elle geri dönüş notu: "Bölümlendirme".
 39. ~~**Ayar yedeği (dışa/içe aktarma)**~~ **yapıldı (2026-12-10), kartta doğrulanacak** (test listesi, madde 172-174): `GET /api/backup`, `POST /api/restore`; şifre/Wi-Fi/passcode dosyaya girmez; şifre boşken geri yükleme 403. JSON ayrıştırıcı `lib/webcfg` `wcJsonEach` (host testli).
 42. ~~**Boş web şifresi = şifre sorulmaz**~~ **yapıldı (2026-12-10), kartta doğrulanacak** (test listesi, madde 170-171, 174): geçerli uzunluk 0 ya da 4-32; boşa geçerken onay (web `confirm`, cihazda pencere); `authOn` `/api/state` ve `/api/settings`'te. Tehlikeli işlemler (geri yükleme, ileride OTA - madde 38) için ortak denetim `webAuthRequiredForDanger()`; şifre boşken kapalı.
+44. ~~**DX yarışma takvimi**~~ **yapıldı (2026-12-26), kartta doğrulanacak** (test listesi, madde 194-205): TAKVİM sekmesi, bkz. "Yarışma takvimi". Açık nokta: "Büyükler" listesinin seçimi kullanıcı tarafından onaylanmadı.
 
 ## Sorun olursa yedeğe dönüş
 

@@ -148,7 +148,7 @@ t('hata_alani_isaretlenir', () => {
   // Madde 31: sunucu {"field":k} dönünce o kutu işaretlenir; kimlikler HTML'de olmalı
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const keys = [...webCpp.matchAll(/\{"([A-Za-z]+)", "[^"]+", (?:true|false), (?:true|false)\}/g)].map(m => m[1]);
-  ok(keys.length >= 38, 'SET_FIELDS okunamadı: ' + keys.length);
+  ok(keys.length >= 41, 'SET_FIELDS okunamadı: ' + keys.length);
   const notOnCard = new Set(['satOn', 'satRem', 'clockView']);   // Uydu sekmesi / saat tıklaması
   const missing = keys.filter(k => !notOnCard.has(k) && !/^s_sg\d$/.test(F.fieldId(k)) && !ids.has(F.fieldId(k)));
   eq(missing.join(','), '', 'kutusu olmayan alan');
@@ -211,6 +211,18 @@ t('harita_gorunumu_kayit', () => {
 t('yerel_saat_etiketi_local', () => {
   ok(!/[ (']TA[ )']/.test(html), 'sayfada "TA" etiketi kaldı');
   ok(/AOS Local/.test(html) && /Gece kapat \(Local\)/.test(html), 'Local etiketleri yok');
+});
+
+// Madde 44: takvim ayar seçenekleri lib/contest'teki izinli değerlerle aynı, kaydet/yükle bağlı
+t('yarisma_takvimi_ayarlari', () => {
+  const h = readFileSync(new URL('../../lib/contest/src/contest.h', import.meta.url), 'utf8')
+          + readFileSync(new URL('../../lib/contest/src/contest.cpp', import.meta.url), 'utf8');
+  const opts = id => [...html.slice(html.indexOf(`id="${id}"`)).split('</select>')[0].matchAll(/value="(\d+)"/g)].map(m => +m[1]);
+  const arr = n => h.match(new RegExp(n + '\\[[^\\]]*\\]\\s*=\\s*\\{([^}]*)\\}'))[1].split(',').map(Number);
+  eq(opts('s_ctDays').join(), arr('CT_DAYS_OPT').join());
+  eq(opts('s_ctRem').join(), arr('CT_REM_OPT').join());
+  eq(opts('s_ctView').join(), '0,1');
+  eq((script.match(/\['ctDays','ctView','ctRem'\]/g) || []).length, 2);     // yükle + kaydet
 });
 
 t('aprs_passcode_ve_mesaj', () => {

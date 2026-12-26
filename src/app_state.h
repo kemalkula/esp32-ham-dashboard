@@ -54,6 +54,10 @@ struct Settings {
     bool     catOn;          // CAT bağlantısı (varsayılan KAPALI; kapalıyken UART açılmaz)
     uint32_t catBaud;        // seri hız (CAT_BAUDS; varsayılan 9600)
     bool     catWarn;        // QSY onayında bant dışı / TR dışı uyarı satırı (varsayılan AÇIK)
+    // ---- 2026-12-26: yarışma takvimi (madde 44, lib/contest + src/contest_cal.cpp) ----
+    uint8_t  ctDays;         // gösterilen süre: 7, 14, 31, 62, 92 gün (varsayılan 31)
+    uint8_t  ctView;         // açılış görünümü: 0 Ajanda (varsayılan), 1 Liste
+    uint16_t ctRem;          // yıldızlı yarışma hatırlatması: 0 kapalı, 60, 1440 dk önce (60)
 };
 
 // SolarData, Spot ve SOLAR_BAND_COUNT donanımdan bağımsız modülde

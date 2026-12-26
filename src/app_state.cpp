@@ -9,6 +9,7 @@
 #include "satpass.h"
 #include "aprs.h"
 #include "cat480.h"
+#include "contest.h"
 
 SemaphoreHandle_t g_dataMutex = nullptr;
 SemaphoreHandle_t g_lvglMutex = nullptr;
@@ -109,6 +110,11 @@ void settingsLoad() {
     s.catOn   = p.getBool("catOn", false);                         // varsayılan KAPALI
     s.catBaud = catBaudClamp(p.getULong("catBaud", CAT_BAUD_DEFAULT));
     s.catWarn = p.getBool("catWarn", true);                        // varsayılan AÇIK
+    s.ctDays  = p.getUChar("ctDays", CT_DAYS_DEF);
+    if (ctDaysIdx(s.ctDays) < 0) s.ctDays = CT_DAYS_DEF;
+    s.ctView  = p.getUChar("ctView", 0) ? 1 : 0;
+    s.ctRem   = p.getUShort("ctRem", CT_REM_DEF);
+    if (ctRemIdx(s.ctRem) < 0) s.ctRem = CT_REM_DEF;
     // Madde 32: APRS-IS passcode (Settings dışında; geçersiz kayıt yok sayılır)
     int pc = p.getInt("aprsPc", -1);
     s_aprsPass = (pc >= 0 && pc <= 32767) ? pc : -1;
@@ -162,6 +168,9 @@ void settingsSave() {
     p.putBool("catOn", s.catOn);
     p.putULong("catBaud", s.catBaud);
     p.putBool("catWarn", s.catWarn);
+    p.putUChar("ctDays", s.ctDays);
+    p.putUChar("ctView", s.ctView);
+    p.putUShort("ctRem", s.ctRem);
     p.end();
 }
 
