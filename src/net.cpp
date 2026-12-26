@@ -632,7 +632,14 @@ public:
     explicit ContestSink(CtParser &parser) : p(parser) {}
     size_t write(uint8_t ch) override { return write(&ch, 1); }
     size_t write(const uint8_t *b, size_t n) override {
-        if (g_otaState == OTAS_RUN) { aborted = true; return 0; }   // güncelleme başladı: TLS'i bırak
+        if (g_otaState == OTAS_RUN) { aborted = true; setWriteError(); return 0; }   // güncelleme başladı: TLS'i bırak
+        const uint32_t now = millis();
+        if (n) lastRx = now;
+        // Veri beklenirken HTTPClient burayı n = 0 ile BEKLEMEDEN art arda çağırır:
+        // uyunmazsa çekirdek 0'ın IDLE görevi aç kalır (5 sn'de watchdog yeniden
+        // başlatır), sunucu susarsa da döngü hiç bitmez.
+        else vTaskDelay(pdMS_TO_TICKS(5));
+        if (now - lastRx > 15000 || now - t0 > 120000) { setWriteError(); return 0; }
         return ctParseFeed(p, (const char *)b, n) ? n : 0;
     }
     int available() override { return 0; }
@@ -641,6 +648,7 @@ public:
     void flush() override {}
     CtParser &p;
     bool aborted = false;
+    uint32_t t0 = 0, lastRx = 0;
 };
 
 static void fetchContests() {
@@ -657,6 +665,8 @@ static void fetchContests() {
     if (http.begin(c, url)) {
         code = http.GET();
         if (code == HTTP_CODE_OK) {
+            http.setTimeout(4000);          // parça başlığı beklenirken Stream uyumadan döner: 5 sn'lik watchdog'un altında
+            sink.lastRx = sink.t0 = millis();   // süre gövdeden başlar (TLS el sıkışması sayılmaz)
             int r = http.writeToStream(&sink);
             // Ayrıştırma hatası da yazma hatası görünür: onu "bozuk yanıt" diye bildir
             if (r < 0 && !p->err) code = r;

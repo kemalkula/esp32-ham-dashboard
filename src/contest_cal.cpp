@@ -243,7 +243,7 @@ CtParser *contestFetchBegin(char *url, size_t n) {
 void contestFetchEnd(int code, bool aborted) {
     if (aborted) return;                                    // OTA bitince (ya da başarısızsa) yeniden denenir
     char err[56] = "";
-    const bool ok = ctParseFinish(*s_parser) && code == 200;
+    const bool ok = code == 200 && ctParseFinish(*s_parser);   // 200 değilse ayrıştırıcı kurulmamış olabilir
     const int64_t now = time(nullptr);
     if (code != 200) snprintf(err, sizeof(err), code > 0 ? "HTTP hata %d" : "Bağlantı hatası (%d)", code);
     else if (!ok)    strlcpy(err, "Yanıt eksik ya da bozuk", sizeof(err));

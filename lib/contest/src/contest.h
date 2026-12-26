@@ -101,7 +101,8 @@ struct CtParser {
 };
 void ctParseInit(CtParser &p, CtTable &t, int64_t now, CtTzOff tz);
 bool ctParseFeed(CtParser &p, const char *d, size_t n);   // false: bozuk JSON
-// Yanıt tam ve tutarlı mı (kök nesne kapandı, "count" tuttu, en az 1 kayıt).
+// Yanıt tam ve tutarlı mı (kök nesne kapandı, "count" tuttu, en az 1
+// kullanılabilir kayıt).
 // Tabloyu sıralar. false ise tablo KULLANILMAMALI (eski veri korunur).
 bool ctParseFinish(CtParser &p);
 

@@ -433,7 +433,7 @@ bool ctParseFeed(CtParser &p, const char *d, size_t n) {
 
 bool ctParseFinish(CtParser &p) {
     ctSort(*p.t);
-    return !p.err && p.st == ST_DONE && p.sawOcc && p.seen > 0 && (p.count < 0 || p.count == p.seen);
+    return !p.err && p.st == ST_DONE && p.sawOcc && p.seen > p.skipped && (p.count < 0 || p.count == p.seen);
 }
 
 // ---------------------------------------------------------------------

@@ -101,8 +101,13 @@ static void test_bozuk_json_reddedilir() {
         "{\"occurrences\":[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]}",          // çok derin
     };
     for (const char *s : bad) TEST_ASSERT_FALSE_MESSAGE(parse(T1, s), s);
-    TEST_ASSERT_TRUE(parse(T1, "{\"count\":1,\"occurrences\":[{\"contest_id\":\"a\"}]}"));
-    TEST_ASSERT_EQUAL(0, T1.n);                              // saatsiz: atlandı, çökme yok
+    // Hiçbir kayıt kullanılamıyorsa (alan adları değişti) boş tablo eski takvimin yerine geçmesin
+    TEST_ASSERT_FALSE(parse(T1, "{\"count\":1,\"occurrences\":[{\"contest_id\":\"a\"}]}"));
+    // Saatsiz tek kayıt atlanır, öbürü alınır
+    TEST_ASSERT_TRUE(parse(T1, "{\"count\":2,\"occurrences\":[{\"contest_id\":\"a\"},{\"contest_id\":\"b\","
+                               "\"start\":\"2027-01-01T00:00:00Z\",\"end\":\"2027-01-02T00:00:00Z\"}]}"));
+    TEST_ASSERT_EQUAL(1, T1.n);
+    TEST_ASSERT_EQUAL(1, P.skipped);
 }
 
 static void test_bitenler_ve_tekrar_alinmaz() {
