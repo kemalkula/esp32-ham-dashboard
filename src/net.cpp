@@ -26,6 +26,7 @@
 #include "ota.h"
 #include "aprs_is.h"
 #include "contest_cal.h"
+#include "netguard.h"
 
 #ifndef WEATHER_URL
 #define WEATHER_URL "https://api.open-meteo.com/v1/forecast"
@@ -52,10 +53,14 @@ static void waitForWifi() {
     while (!wifiUp() || g_wifiState != WS_CONNECTED) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
+static volatile bool s_scanReq = false;      // "Ağları tara" isteği (web ya da ekran; bkz. scanService)
+static void scanServe(int n);                // biten taramayı isteğe yanıt olarak yayımlar
+
 static bool waitConnected(uint32_t timeoutMs) {
     uint32_t t0 = millis();
     while (millis() - t0 < timeoutMs) {
         if (wifiUp()) return true;
+        if (s_scanReq) return false;         // kullanıcı tarama istedi: bağlanırken tarama yapılamaz, denemeyi bırak
         vTaskDelay(pdMS_TO_TICKS(250));
     }
     return false;
@@ -186,6 +191,7 @@ static bool connectRound(uint32_t attempt) {
         scan[ns].rssi = WiFi.RSSI(i);
         ns++;
     }
+    if (s_scanReq) scanServe(n);                      // ekrandan istenen tarama da bu sonuçla yanıtlanır
     WiFi.scanDelete();
     wifiStoreSetScan(scan, ns);
     size_t nc = wlPlan(l, haveConfigNet() ? WIFI_SSID : nullptr, WIFI_PASS, scan, ns, cand, WL_MAX + 1);
@@ -193,7 +199,7 @@ static bool connectRound(uint32_t attempt) {
     Serial.printf("[WiFi] Tur %u: taramada %d ag, %u aday\n", (unsigned)attempt, n, (unsigned)nc);
     bool ok = false;
     for (size_t i = 0; i < nc; i++) {
-        if (g_portalRequested) break;
+        if (g_portalRequested || s_scanReq) break;
         if (cand[i].rssi != WL_RSSI_NONE)
             Serial.printf("[WiFi] '%s' deneniyor (RSSI %d)%s\n", cand[i].ssid, cand[i].rssi, cand[i].fromConfig ? " [config.h]" : "");
         else
@@ -208,12 +214,12 @@ static bool connectRound(uint32_t attempt) {
 }
 
 // ---------------------------------------------------------------------
-//  Web paneli "Ağları tara": istek bayrağı web görevinden gelir, tarama bu
-//  (Wi-Fi) görevde ASENKRON başlatılır ve yoklanır. Böylece WiFi tarama
-//  durumuna tek görev dokunur, connectRound'un bloklayıcı taramasıyla
-//  çakışmaz, web handler'ı hiç beklemez. Sonuç PSRAM'de (~0,9 KB).
+//  "Ağları tara" (web paneli ve cihaz ekranı): istek bayrağı web ya da LVGL
+//  görevinden gelir, tarama bu (Wi-Fi) görevde ASENKRON başlatılır ve yoklanır.
+//  Böylece WiFi tarama durumuna tek görev dokunur, iki taraf aynı anda isterse
+//  tek tarama yapılır, isteyen hiç beklemez. Sonuç PSRAM'de (~0,9 KB).
+//  Wi-Fi bağlı değilken isteği connectRound'un kendi taraması yanıtlar.
 // ---------------------------------------------------------------------
-static volatile bool s_scanReq = false;
 static bool          s_scanRunning = false;
 static uint32_t      s_scanStartMs = 0;
 static volatile uint8_t  s_scanState = WSCAN_IDLE;
@@ -229,7 +235,7 @@ bool wifiScanRequest() {
     bool ok = false;
     portENTER_CRITICAL(&s_scanMux);
     if (s_scanState != WSCAN_RUNNING && !s_scanReq) {
-        s_scanState = WSCAN_RUNNING;  // web hemen "sürüyor" görsün
+        s_scanState = WSCAN_RUNNING;  // isteyen hemen "sürüyor" görsün
         s_scanReq = true;
         ok = true;
     }
@@ -285,7 +291,7 @@ static void scanFinish(int n) {
     s_scanDoneMs = millis();
     s_scanState = WSCAN_DONE;
     portEXIT_CRITICAL(&s_scanMux);
-    Serial.printf("[WiFi] Web taramasi: %d kayit, %u ag\n", n, (unsigned)m);
+    Serial.printf("[WiFi] Ag taramasi: %d kayit, %u ag\n", n, (unsigned)m);
 }
 
 static void scanFail(const char *why) {
@@ -295,19 +301,30 @@ static void scanFail(const char *why) {
     s_scanDoneMs = millis();
     s_scanState = WSCAN_FAILED;
     portEXIT_CRITICAL(&s_scanMux);
-    Serial.printf("[WiFi] Web taramasi basarisiz: %s\n", why);
+    Serial.printf("[WiFi] Ag taramasi basarisiz: %s\n", why);
+}
+
+static bool scanAlloc() {
+    if (!s_scanRes)
+        s_scanRes = (WlScanItem *)heap_caps_calloc(WIFI_SCAN_MAX, sizeof(WlScanItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_scanWork)
+        s_scanWork = (ScanWork *)heap_caps_calloc(1, sizeof(ScanWork), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return s_scanRes && s_scanWork;
+}
+
+static void scanServe(int n) {
+    s_scanReq = false;
+    if (n < 0) scanFail("tarama hatasi");
+    else if (!scanAlloc()) scanFail("bellek");
+    else scanFinish(n);
 }
 
 // Wi-Fi görevi döngüsünden çağrılır. Dönen: tarama sürüyor mu.
 static bool scanService() {
     if (s_scanReq && !s_scanRunning) {
+        if (!wifiUp()) return false;                      // istek bekler: döngü connectRound'u hemen çalıştırır
         s_scanReq = false;
-        if (!s_scanRes)
-            s_scanRes = (WlScanItem *)heap_caps_calloc(WIFI_SCAN_MAX, sizeof(WlScanItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_scanWork)
-            s_scanWork = (ScanWork *)heap_caps_calloc(1, sizeof(ScanWork), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_scanRes || !s_scanWork) { scanFail("bellek"); return false; }
-        if (!wifiUp()) { scanFail("Wi-Fi bagli degil"); return false; }
+        if (!scanAlloc()) { scanFail("bellek"); return false; }
         int16_t r = WiFi.scanNetworks(true, false);       // asenkron: hemen döner
         if (r == WIFI_SCAN_FAILED) { scanFail("baslatilamadi"); return false; }
         s_scanRunning = true;
@@ -352,7 +369,7 @@ static void wifiTask(void *) {
             connected = connectRound(attempt);
             if (!connected) {
                 uint32_t waitMs = attempt < 6 ? 5000 : 30000;
-                for (uint32_t t = 0; t < waitMs && !g_portalRequested && !g_wifiRetryNow; t += 250)
+                for (uint32_t t = 0; t < waitMs && !g_portalRequested && !g_wifiRetryNow && !s_scanReq; t += 250)
                     vTaskDelay(pdMS_TO_TICKS(250));
                 g_wifiRetryNow = false;
             }
@@ -365,7 +382,7 @@ static void wifiTask(void *) {
     for (;;) {
         if (g_portalRequested) {
             g_portalRequested = false;
-            if (s_scanRunning) { s_scanRunning = false; scanFail("portal acildi"); }
+            if (s_scanRunning || s_scanReq) { s_scanReq = false; s_scanRunning = false; scanFail("portal acildi"); }
             runPortal();
         }
         if (wifiUp()) {
@@ -379,8 +396,9 @@ static void wifiTask(void *) {
             }
             if (!lostSince) lostSince = millis();
             // 30 s kopuksa (ya da yeni ağ eklendiyse) tarayıp kayıtlı ağları sırayla dene
-            // (web taraması sürüyorsa önce o bitsin: iki tarama çakışmasın)
-            if (!s_scanRunning && (millis() - lostSince > 30000 || g_wifiRetryNow) && haveAnyNet()) {
+            // (istenen tarama sürüyorsa önce o bitsin: iki tarama çakışmasın). Tarama
+            // isteği beklemeden, kayıtlı ağ olmasa da bir tur başlatır (yeni ağ seçilebilsin).
+            if (!s_scanRunning && (s_scanReq || ((millis() - lostSince > 30000 || g_wifiRetryNow) && haveAnyNet()))) {
                 g_wifiRetryNow = false;
                 Serial.println("[WiFi] Yeniden baglaniliyor (tarama)");
                 if (g_wifiState != WS_FAILED) g_wifiState = WS_CONNECTING;
@@ -393,7 +411,7 @@ static void wifiTask(void *) {
             g_timeSynced = true;
             Serial.println("[NTP] Saat senkron");
         }
-        // Web paneli taraması: sürerken 250 ms'de bir yokla
+        // İstenen ağ taraması: sürerken 250 ms'de bir yokla
         vTaskDelay(pdMS_TO_TICKS(scanService() || s_scanReq ? 250 : 1000));
     }
 }
@@ -429,29 +447,91 @@ static void logMem(const char *tag) {
 }
 
 // ---------------------------------------------------------------------
+//  Gövde indirme koruması (madde 45): bütün çekimler bu Stream üzerinden iner.
+//  Veri beklenirken HTTPClient write()'ı n = 0 ile BEKLEMEDEN art arda çağırır:
+//  uyunmazsa çekirdek 0'ın IDLE görevi aç kalır (5 sn'de watchdog yeniden
+//  başlatır), sunucu susarsa da döngü hiç bitmez. Sınırlar lib/netguard'da.
+// ---------------------------------------------------------------------
+#define HTTP_TIMEOUT_MS 15000
+
+class GuardSink : public Stream {
+public:
+    size_t write(uint8_t ch) override { return write(&ch, 1); }
+    size_t write(const uint8_t *b, size_t n) override {
+        if (stopForOta && g_otaState == OTAS_RUN) { aborted = true; setWriteError(); return 0; }
+        const bool alive = ngAlive(guard, millis(), n);
+        if (!n) vTaskDelay(pdMS_TO_TICKS(5));
+        if (!alive) { stalled = true; setWriteError(); return 0; }
+        return n ? take((const char *)b, n) : 0;
+    }
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+    NetGuard guard;
+    bool stopForOta = false;             // uzun indirme: güncelleme başlayınca TLS'i bırak
+    bool aborted = false;                // OTA yüzünden bırakıldı
+    bool stalled = false;                // sessizlik ya da toplam süre sınırı aşıldı
+protected:
+    virtual size_t take(const char *b, size_t n) = 0;   // n'den az dönerse yazma hatası
+};
+
+// http.GET()'ten sonra gövdeyi sink'e indirir; dönen: bayt sayısı ya da < 0 hata
+static int httpBodyTo(HTTPClient &http, GuardSink &sink) {
+    http.setTimeout(4000);               // parça başlığı beklenirken Stream uyumadan döner: 5 sn'lik watchdog'un altında
+    ngStart(sink.guard, millis());       // süre gövdeden başlar (TLS el sıkışması sayılmaz)
+    int r = http.writeToStream(&sink);
+    http.setTimeout(HTTP_TIMEOUT_MS);    // aynı bağlantıdaki sonraki istek (TLE) eski süresiyle
+    return r;
+}
+
+// Yanıtı PSRAM tamponuna yazar (String/dahili RAM kullanmaz)
+class PsramSink : public GuardSink {
+public:
+    PsramSink(char *b, size_t c) : buf(b), cap(c) { if (cap) buf[0] = 0; }
+    char  *buf;
+    size_t cap;
+    size_t len = 0;
+    bool   overflow = false;
+protected:
+    size_t take(const char *b, size_t n) override {
+        if (len + n + 1 > cap) { overflow = true; return 0; }
+        memcpy(buf + len, b, n);
+        len += n;
+        buf[len] = 0;
+        return n;
+    }
+};
+
+// ---------------------------------------------------------------------
 //  hamqsl.com solar XML
 // ---------------------------------------------------------------------
 // XML ayrıştırma: lib/pano_parse (parseSolarXml, solarXmlLooksValid)
 
 static bool fetchSolar() {
+    static const size_t CAP = 16 * 1024;    // gerçek yanıt ~1.6 KB
+    static char *body = nullptr;
+    if (!body) body = (char *)heap_caps_malloc(CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     WiFiClientSecure client;
     client.setInsecure();   // Sertifika doğrulanmıyor (bkz. README "Bilinen sınırlamalar")
     HTTPClient http;
-    http.setTimeout(15000);
+    http.setTimeout(HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");
 
     char err[48] = "";
     bool ok = false;
-    String body;
-    if (!http.begin(client, SOLAR_URL)) {
+    if (!body) {
+        strlcpy(err, "Bellek yok", sizeof(err));
+    } else if (!http.begin(client, SOLAR_URL)) {
         strlcpy(err, "HTTP baslatilamadi", sizeof(err));
     } else {
         int code = http.GET();
         if (code == HTTP_CODE_OK) {
-            body = http.getString();
-            ok = solarXmlLooksValid(body.c_str());
-            if (!ok) strlcpy(err, "XML bicimi beklenmedik", sizeof(err));
+            PsramSink sink(body, CAP);
+            httpBodyTo(http, sink);         // hata kodu eskisi gibi önemsenmez, içerik denetlenir
+            ok = !sink.stalled && !sink.overflow && solarXmlLooksValid(body);
+            if (!ok) strlcpy(err, sink.stalled ? "Yanit yarida kaldi" : sink.overflow ? "Yanit cok buyuk" : "XML bicimi beklenmedik", sizeof(err));
         } else {
             snprintf(err, sizeof(err), "HTTP hata %d", code);
         }
@@ -460,7 +540,7 @@ static bool fetchSolar() {
 
     xSemaphoreTake(g_dataMutex, portMAX_DELAY);
     if (ok) {
-        parseSolarXml(body.c_str(), g_solar);
+        parseSolarXml(body, g_solar);
         g_solar.valid = true;
         g_solar.lastError[0] = '\0';
         g_solar.fetchedAt = time(nullptr);
@@ -477,37 +557,14 @@ static bool fetchSolar() {
 // ---------------------------------------------------------------------
 //  Open-Meteo hava durumu (lib/wxparse: adres, JSON, WMO/pusula)
 // ---------------------------------------------------------------------
-// Yanıtı doğrudan PSRAM tamponuna yazan Stream (String/dahili RAM kullanmaz;
-// HTTPClient::writeToStream chunked aktarımı da çözer)
-class PsramSink : public Stream {
-public:
-    PsramSink(char *b, size_t c) : buf(b), cap(c) { if (cap) buf[0] = 0; }
-    size_t write(uint8_t ch) override { return write(&ch, 1); }
-    size_t write(const uint8_t *b, size_t n) override {
-        if (len + n + 1 > cap) { overflow = true; return 0; }
-        memcpy(buf + len, b, n);
-        len += n;
-        buf[len] = 0;
-        return n;
-    }
-    int available() override { return 0; }
-    int read() override { return -1; }
-    int peek() override { return -1; }
-    void flush() override {}
-    char  *buf;
-    size_t cap;
-    size_t len = 0;
-    bool   overflow = false;
-};
-
 static int httpGetTo(WiFiClient &client, const char *url, PsramSink &sink) {
     HTTPClient http;
-    http.setTimeout(15000);
+    http.setTimeout(HTTP_TIMEOUT_MS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");
     if (!http.begin(client, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
     int code = http.GET();
     if (code > 0) {                         // 200 ya da hata gövdesi ("reason")
-        int r = http.writeToStream(&sink);
+        int r = httpBodyTo(http, sink);
         if (r < 0 && code == HTTP_CODE_OK) code = r;
     }
     http.end();
@@ -590,7 +647,7 @@ static void fetchTles() {
     c.setInsecure();                        // bkz. README "Bilinen sınırlamalar"
     HTTPClient http;
     http.setReuse(true);
-    http.setTimeout(15000);
+    http.setTimeout(HTTP_TIMEOUT_MS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");
     int ok = 0;
     char err[48] = "";
@@ -602,7 +659,7 @@ static void fetchTles() {
         if (http.begin(c, url)) {
             code = http.GET();
             if (code > 0) {
-                int r = http.writeToStream(&sink);
+                int r = httpBodyTo(http, sink);
                 if (r < 0 && code == HTTP_CODE_OK) code = r;
             }
             http.end();
@@ -627,28 +684,12 @@ static void fetchTles() {
 //  Yarışma takvimi (madde 44): yanıt (1 ay ~140 KB, 3 ay ~400 KB) belleğe
 //  ALINMAZ; gelen her parça doğrudan lib/contest akış ayrıştırıcısına verilir.
 // ---------------------------------------------------------------------
-class ContestSink : public Stream {
+class ContestSink : public GuardSink {
 public:
-    explicit ContestSink(CtParser &parser) : p(parser) {}
-    size_t write(uint8_t ch) override { return write(&ch, 1); }
-    size_t write(const uint8_t *b, size_t n) override {
-        if (g_otaState == OTAS_RUN) { aborted = true; setWriteError(); return 0; }   // güncelleme başladı: TLS'i bırak
-        const uint32_t now = millis();
-        if (n) lastRx = now;
-        // Veri beklenirken HTTPClient burayı n = 0 ile BEKLEMEDEN art arda çağırır:
-        // uyunmazsa çekirdek 0'ın IDLE görevi aç kalır (5 sn'de watchdog yeniden
-        // başlatır), sunucu susarsa da döngü hiç bitmez.
-        else vTaskDelay(pdMS_TO_TICKS(5));
-        if (now - lastRx > 15000 || now - t0 > 120000) { setWriteError(); return 0; }
-        return ctParseFeed(p, (const char *)b, n) ? n : 0;
-    }
-    int available() override { return 0; }
-    int read() override { return -1; }
-    int peek() override { return -1; }
-    void flush() override {}
+    explicit ContestSink(CtParser &parser) : p(parser) { stopForOta = true; }
     CtParser &p;
-    bool aborted = false;
-    uint32_t t0 = 0, lastRx = 0;
+protected:
+    size_t take(const char *b, size_t n) override { return ctParseFeed(p, b, n) ? n : 0; }
 };
 
 static void fetchContests() {
@@ -658,16 +699,14 @@ static void fetchContests() {
     WiFiClientSecure c;
     c.setInsecure();                        // bkz. README "Bilinen sınırlamalar"
     HTTPClient http;
-    http.setTimeout(15000);
+    http.setTimeout(HTTP_TIMEOUT_MS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");   // kişisel bilgi yok
     ContestSink sink(*p);
     int code = HTTPC_ERROR_CONNECTION_REFUSED;
     if (http.begin(c, url)) {
         code = http.GET();
         if (code == HTTP_CODE_OK) {
-            http.setTimeout(4000);          // parça başlığı beklenirken Stream uyumadan döner: 5 sn'lik watchdog'un altında
-            sink.lastRx = sink.t0 = millis();   // süre gövdeden başlar (TLS el sıkışması sayılmaz)
-            int r = http.writeToStream(&sink);
+            int r = httpBodyTo(http, sink);
             // Ayrıştırma hatası da yazma hatası görünür: onu "bozuk yanıt" diye bildir
             if (r < 0 && !p->err) code = r;
         }

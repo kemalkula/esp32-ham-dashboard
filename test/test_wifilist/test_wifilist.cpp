@@ -278,9 +278,71 @@ static void test_tarama_tekillestirme() {
     TEST_ASSERT_EQUAL(32, (int)strlen(o[0].ssid));
 }
 
+// Ekranda gösterilen ad: fontta olmayan karakter ve bozuk UTF-8 -> '?'
+static void test_gosterilen_ad() {
+    char o[WL_SSID_MAX + 1];
+    wlDisplayName("Ev Modemi-5G", o, sizeof(o));
+    TEST_ASSERT_EQUAL_STRING("Ev Modemi-5G", o);
+    wlDisplayName("ÇĞİÖŞÜçğıöşü", o, sizeof(o));                  // 24 bayt, hepsi fontta
+    TEST_ASSERT_EQUAL_STRING("ÇĞİÖŞÜçğıöşü", o);
+    wlDisplayName("a\xF0\x9F\x98\x80" "b\xE2\x82\xAC\xC3\xA9", o, sizeof(o));   // emoji, euro, é
+    TEST_ASSERT_EQUAL_STRING("a?b??", o);
+    wlDisplayName("x\xFF\xC3", o, sizeof(o));                    // bozuk bayt, yarım dizi
+    TEST_ASSERT_EQUAL_STRING("x??", o);
+    wlDisplayName("\xE2\x82" "A", o, sizeof(o));                 // kesik 3 baytlık dizi, sonra harf
+    TEST_ASSERT_EQUAL_STRING("??A", o);
+    wlDisplayName("a\tb\x7F", o, sizeof(o));                     // denetim karakterleri
+    TEST_ASSERT_EQUAL_STRING("a?b?", o);
+    char k[4];
+    wlDisplayName("abç", k, sizeof(k));                          // sığmayan harf yarım yazılmaz
+    TEST_ASSERT_EQUAL_STRING("ab", k);
+    wlDisplayName(nullptr, o, sizeof(o));
+    TEST_ASSERT_EQUAL_STRING("", o);
+    wlDisplayName("abc", o, 0);                                  // yazmaz, çökmez
+}
+
+static void test_liste_dolu_uyarisi() {
+    WlList l;
+    wlInit(l);
+    char s[8];
+    for (int i = 0; i < WL_MAX; i++) {
+        snprintf(s, sizeof(s), "Ag%d", i);
+        TEST_ASSERT_FALSE(wlWouldEvict(l, s));
+        wlAddOrUpdate(l, s, "sifre1234");
+    }
+    TEST_ASSERT_TRUE(wlWouldEvict(l, "Yeni"));
+    TEST_ASSERT_FALSE(wlWouldEvict(l, "Ag3"));                   // kayıtlı ağın şifresi güncellenebilir
+    wlRemove(l, 0);
+    TEST_ASSERT_FALSE(wlWouldEvict(l, "Yeni"));
+}
+
+// Özgün baytlar (emoji) kayıtta ve taramada değişmez
+static void test_ozgun_ssid_korunur() {
+    const char *ad = "Ev\xF0\x9F\x8F\xA0";
+    WlScanRaw r[] = {{ad, -40, false}};
+    WlScanItem o[1];
+    TEST_ASSERT_EQUAL(1, (int)wlScanMerge(r, 1, o, 1));
+    TEST_ASSERT_EQUAL_STRING(ad, o[0].ssid);
+    WlList l;
+    wlInit(l);
+    TEST_ASSERT_EQUAL(0, wlAddOrUpdate(l, o[0].ssid, "sifre1234"));
+    TEST_ASSERT_EQUAL_STRING(ad, l.e[0].ssid);
+}
+
+static void test_sinyal_duzeyi() {
+    TEST_ASSERT_EQUAL(3, wlSignalLevel(-60));
+    TEST_ASSERT_EQUAL(2, wlSignalLevel(-61));
+    TEST_ASSERT_EQUAL(2, wlSignalLevel(-75));
+    TEST_ASSERT_EQUAL(1, wlSignalLevel(-76));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_tarama_tekillestirme);
+    RUN_TEST(test_gosterilen_ad);
+    RUN_TEST(test_liste_dolu_uyarisi);
+    RUN_TEST(test_ozgun_ssid_korunur);
+    RUN_TEST(test_sinyal_duzeyi);
     RUN_TEST(test_ekle_guncelle_sil);
     RUN_TEST(test_dolunca_en_eski_cikar);
     RUN_TEST(test_gecerlilik);

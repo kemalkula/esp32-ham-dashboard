@@ -7,3 +7,6 @@
 // bittikten sonra splashFinish() o ekrana geçer. İçeride 250 ms'lik bir
 // lv_timer kurar; paylaşılan veriyi o okur.
 lv_obj_t *uiCreate();
+#if defined(SCROLL_BENCH) && SCROLL_BENCH
+void scrollBenchHandler(uint32_t us);   // yalnız ölçüm derlemesi
+#endif

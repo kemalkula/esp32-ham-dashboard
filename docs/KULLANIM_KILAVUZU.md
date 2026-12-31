@@ -292,11 +292,21 @@ Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutula
 | **Bildirimler** | Gece sessiz aralığı, şeridin yanıp sönmesi, deneme bildirimi. |
 | **Yarışma takvimi** | Ne kadar ilerisinin gösterileceği (1 hafta – 3 ay), sekmenin Ajanda mı Liste mi açılacağı, yıldızlı yarışmaların ne zaman hatırlatılacağı (kapalı, 1 saat, 1 gün önce). Açılış görünümü pano yeniden başlayınca uygulanır. |
 | **Pil ölçümü** | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 13. bölüm). |
-| **Kayıtlı Wi-Fi ağları** | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. |
+| **Kayıtlı Wi-Fi ağları** | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. **Ağları tara** düğmesi çevredeki ağları gösterir (aşağıya bakın). |
 | **Web paneli** | Panelin adresi ve ayar şifresini değiştirme. Kutuyu boş bırakıp düğmeye basarsanız (onay sorulur) şifre kaldırılır: web paneli hiç şifre sormaz, ama yedekten ayar yükleme kapanır. |
 | **Durum ve bakım** | IP adresi, sinyal gücü, pano son açılışta neden yeniden başladı ("Son açılış": güç verildi, yazılımla yeniden başlatma, çökme, güç düşmesi...), kurulum portalını açma, yeniden başlatma. |
 
 ---
+
+### Çevredeki Wi-Fi ağını ekleme
+
+1. AYARLAR → **Kayıtlı Wi-Fi ağları** → **Ağları tara**. Birkaç saniye içinde ağlar, sinyali en güçlü olan üstte listelenir (en çok 20).
+2. Eklemek istediğiniz ağa dokunun, şifresini yazın (**Göster** ile kontrol edebilirsiniz), **Kaydet**'e basın. Açık ağda şifre sorulmaz.
+3. Yanında "kayıtlı" yazan bir ağa dokunup yeni şifre girerseniz eski şifrenin yerine geçer.
+
+- Tarama sırasında internet bağlantısı birkaç saniye yavaşlayabilir; pano o anda bir ağa bağlanmaya çalışıyorsa deneme kesilip yeniden başlar.
+- Kayıtlı ağ listesi doluysa (10) uyarı çıkar; önce listeden bir ağ silin.
+- Ağ adında ekranın gösteremediği karakter (ör. emoji) varsa yerine `?` görünür; bağlantı bundan etkilenmez.
 
 ## 12. Web paneli
 

@@ -69,7 +69,13 @@ void setup() {
 
 void loop() {
     lvglLock();
+#if defined(SCROLL_BENCH) && SCROLL_BENCH
+    const uint32_t t0 = micros();
+    uint32_t next = lv_timer_handler();
+    scrollBenchHandler(micros() - t0);    // kaydırma ölçümü (ui.cpp, madde 46)
+#else
     uint32_t next = lv_timer_handler();   // bir sonraki işe kadar ms
+#endif
     lvglUnlock();
     if (next > 20) next = 20;
     if (next < 2)  next = 2;

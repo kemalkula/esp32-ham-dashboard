@@ -71,3 +71,12 @@ bool     ssShouldBeOff(uint32_t idleMs, uint8_t timeoutMin, bool nightOn,
                        int nightStart, int nightEnd, int localMin);
 // "HH:MM" -> dakika (0..1439); geçersizse -1
 int      ssParseHHMM(const char *s);
+
+// ---- Yalnız bir sekmeye ait yazıların tazelenmesi (madde 46) ----
+// Kural: sekme görünmüyorken ve kaydırma sürerken yazılmaz; sekme açılınca ve
+// kaydırma bitince hemen, sonra periodMs'de bir.
+struct RefreshGate {
+    bool     fresh = false;               // görünürken ve kaydırma yokken en az bir kez yazıldı
+    uint32_t last = 0;
+};
+bool rgDue(RefreshGate &g, bool visible, bool scrolling, uint32_t nowMs, uint32_t periodMs);

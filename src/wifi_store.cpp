@@ -95,6 +95,20 @@ bool wifiStoreAdd(const char *ssid, const char *pass) {
     return true;
 }
 
+bool wifiStoreHas(const char *ssid) {
+    lock();
+    bool r = wlFind(s_list, ssid) >= 0;
+    unlock();
+    return r;
+}
+
+bool wifiStoreFullFor(const char *ssid) {
+    lock();
+    bool r = wlWouldEvict(s_list, ssid);
+    unlock();
+    return r;
+}
+
 bool wifiStoreRemove(int idx) {
     lock();
     char name[WL_SSID_MAX + 1] = "";

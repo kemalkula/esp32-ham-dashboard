@@ -261,6 +261,24 @@ static void test_gecikmeli_kayit() {
     TEST_ASSERT_FALSE(dsDue(d, 100000, 3000));
 }
 
+// Madde 46: AYARLAR yazıları yalnız sekme açıkken ve kaydırma yokken
+static void test_sekme_tazeleme() {
+    RefreshGate g;
+    TEST_ASSERT_FALSE(rgDue(g, false, false, 5000, 1000));       // sekme kapalı
+    TEST_ASSERT_TRUE(rgDue(g, true, false, 5250, 1000));         // açılınca hemen
+    TEST_ASSERT_FALSE(rgDue(g, true, false, 6249, 1000));
+    TEST_ASSERT_TRUE(rgDue(g, true, false, 6250, 1000));
+    TEST_ASSERT_FALSE(rgDue(g, true, true, 9000, 1000));         // kaydırma sürüyor
+    TEST_ASSERT_TRUE(rgDue(g, true, false, 9010, 1000));         // biter bitmez
+    TEST_ASSERT_FALSE(rgDue(g, true, false, 9260, 1000));
+    TEST_ASSERT_FALSE(rgDue(g, false, false, 9300, 1000));       // kapat-aç: yine hemen
+    TEST_ASSERT_TRUE(rgDue(g, true, false, 9301, 1000));
+    RefreshGate w;                                               // millis() başa sarar
+    TEST_ASSERT_TRUE(rgDue(w, true, false, 0xFFFFFF00u, 1000));
+    TEST_ASSERT_FALSE(rgDue(w, true, false, 0x00000010u, 1000));
+    TEST_ASSERT_TRUE(rgDue(w, true, false, 0x00000400u, 1000));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_harita_yapisi);
@@ -279,6 +297,7 @@ static int runAll() {
     RUN_TEST(test_ekran_koruyucu_aralik);
     RUN_TEST(test_ekran_koruyucu_karar);
     RUN_TEST(test_gecikmeli_kayit);
+    RUN_TEST(test_sekme_tazeleme);
     return UNITY_END();
 }
 

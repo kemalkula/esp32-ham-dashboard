@@ -14,6 +14,8 @@ void wifiStoreGet(WlList &out);               // kilitli kopya (şifreler dahil)
 int  wifiStoreCount();                        // kayıtlı ağ sayısı (kopyasız)
 // Ekle/güncelle + NVS'e yaz. Geçersizse false.
 bool wifiStoreAdd(const char *ssid, const char *pass);
+bool wifiStoreHas(const char *ssid);          // kayıtlı mı (şifre kopyalanmaz)
+bool wifiStoreFullFor(const char *ssid);      // liste dolu ve bu ağ listede yok: eklenirse eski kayıt silinir
 bool wifiStoreRemove(int idx);
 bool wifiStoreRemoveSsid(const char *ssid);
 // İlk açılış: ESP-IDF'nin kendi NVS'indeki eski STA kaydını (portal/önceki

@@ -84,6 +84,14 @@ int ssParseHHMM(const char *s) {
     return h * 60 + m;
 }
 
+bool rgDue(RefreshGate &g, bool visible, bool scrolling, uint32_t nowMs, uint32_t periodMs) {
+    if (!visible || scrolling) { g.fresh = false; return false; }
+    if (g.fresh && nowMs - g.last < periodMs) return false;
+    g.fresh = true;
+    g.last = nowMs;
+    return true;
+}
+
 uint8_t hdrClockMode(bool onClockTab, uint8_t clockView) {
     if (!onClockTab) return HDR_CLK_UTC;
     switch (clkViewSanitize(clockView)) {

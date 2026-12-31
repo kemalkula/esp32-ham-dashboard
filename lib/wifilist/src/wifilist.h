@@ -44,6 +44,8 @@ int  wlFind(const WlList &l, const char *ssid);          // yoksa -1
 // Aynı SSID varsa şifresini günceller ve en yeni yapar; yoksa ekler; liste
 // doluysa EN ESKİ (seq en küçük) kayıt çıkarılır. Dönen: indeks, geçersizse -1.
 int  wlAddOrUpdate(WlList &l, const char *ssid, const char *pass);
+// Bu SSID eklenirse başka bir kayıt silinir mi (liste dolu ve SSID listede yok)
+bool wlWouldEvict(const WlList &l, const char *ssid);
 bool wlRemove(WlList &l, int idx);
 // Tutarlılık: count sınırı, NUL sonlandırma, nextSeq > tüm seq (NVS'ten
 // bozuk veri gelirse). Düzeltme yaptıysa true.
@@ -87,3 +89,10 @@ struct WlScanItem {
     bool   open;
 };
 size_t wlScanMerge(const WlScanRaw *raw, size_t nRaw, WlScanItem *out, size_t maxOut);
+
+// SSID'nin YALNIZ ekranda gösterilecek hâli: ekran fontunda olmayan karakter ve
+// bozuk UTF-8 baytı '?' olur (font kümesi: tools/gen_fonts.ps1 $latin). Kayıt ve
+// bağlanma her zaman özgün SSID ile yapılır. Çıktı girdiden uzun olmaz.
+void wlDisplayName(const char *ssid, char *out, size_t n);
+// Sinyal düzeyi: 3 güçlü (>= -60 dBm), 2 orta (>= -75), 1 zayıf
+int  wlSignalLevel(int rssi);

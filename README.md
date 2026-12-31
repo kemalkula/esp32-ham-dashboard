@@ -182,7 +182,8 @@ telsiz-panosu/
 ├─ lib/ctydb/              cty.dat önek tablosu (üretilmiş, flash'ta) ve çağrı -> ülke arama
 ├─ lib/spotgeo/            spot -> ülke + konum (yorumdaki lokatör öncelikli) + yön/mesafe
 ├─ lib/dxfilter/           DX filtreleri: bant VE çağrı alt dizesi VE mod (HEPSİ/CW/SSB/DİJİTAL/FT8)
-├─ lib/wifilist/           kayıtlı Wi-Fi listesi (en çok 10), doğrulama, bağlanma sırası planı
+├─ lib/wifilist/           kayıtlı Wi-Fi listesi (en çok 10), doğrulama, bağlanma sırası planı, tarama listesi, ekranda gösterilen ad
+├─ lib/netguard/           internet çekiminde sessizlik (15 sn) ve toplam süre (120 sn) sınırı
 ├─ lib/autonav/            otomatik sekme gezinme kararı
 ├─ lib/flaggeo/            Türk bayrağı geometrisi ve kenar yumuşatma (açılış ekranı)
 ├─ lib/jsonw/              küçük JSON yazıcı (web uç noktaları)
@@ -192,7 +193,7 @@ telsiz-panosu/
 ├─ lib/trkb/               Türkçe Q ekran klavyesi haritaları, Türkçe büyük/küçük harf (i↔İ, ı↔I),
 │                          çağrı/sunucu/ASCII doğrulaması (ekran, web ve portal ortak)
 ├─ lib/dispset/            yazılım parlaklığı (örtü saydamlığı), SAAT görünümü (iki saat / tek saat), üst çubuk saati,
-│                          ekran koruyucu kararları (süre, gece aralığı, SS:DD ayrıştırma)
+│                          ekran koruyucu kararları (süre, gece aralığı, SS:DD ayrıştırma), sekme yazılarının tazelenme kuralı
 ├─ lib/battery/            Li-ion gerilim -> yüzde eğrisi, bölücü oranı, yumuşatma (EMA), histerezis, şarj/dolu/düşük tahmini
 ├─ lib/graymap/            gray line haritası: 1 bit kara maskesi (RLE), güneş konumu, piksel rengi, parça parça çizim, zamanlama
 ├─ lib/satpass/            uydu kataloğu, TLE ayrıştırma/sağlama, geçiş arama, GEO az/el, hatırlatma; satlook = SGP4 sarmalayıcı
@@ -221,6 +222,7 @@ telsiz-panosu/
 │  ├─ test_cty/            önek arama, çağrı normalleştirme, spot konumu
 │  ├─ test_dxfilter/       mod tespiti ve filtre birleşimi
 │  ├─ test_wifilist/       liste ekle/sil/güncelle, doğrulama, bağlanma sırası
+│  ├─ test_netguard/       çekimde sessizlik ve toplam süre sınırı
 │  ├─ test_misc/           otomatik gezinme, JSON yazıcı, bayrak geometrisi
 │  ├─ test_weather/        Open-Meteo ayrıştırma (gerçek yanıt), WMO metinleri, pusula, istek adresi
 │  ├─ test_opinfo/         operatör adı/e-posta doğrulama, UTF-8'i bölmeden kısaltma
@@ -495,6 +497,17 @@ Yükleme başlamazsa **BOOT** düğmesini basılı tutup **RESET**'e basıp bır
 
 **Not (uzun yol):** Proje derin bir klasörde (`AppData\Roaming\...`) olduğu için Windows'taki 260 karakter yol sınırı LVGL derlemesini bozuyordu. Bu yüzden `platformio.ini` içindeki `workspace_dir` ayarı derleme çıktısını `%USERPROFILE%\.pio-ws\telsiz-panosu` klasörüne alıyor. Projeyi kısa bir yola taşırsanız (ör. `C:\proj\telsiz-panosu`) bu satırı silebilirsiniz.
 
+**Kaydırma ölçümü (madde 46):** normal derlemede hiç kod üretmeyen `SCROLL_BENCH` bayrağı, ayrı derleme klasörüyle:
+
+```powershell
+$env:PLATFORMIO_BUILD_FLAGS = "-DSCROLL_BENCH"
+$env:PLATFORMIO_BUILD_DIR = "$HOME\.pio-ws\telsiz-panosu\build-bench"
+& "$HOME\.platformio\penv\Scripts\pio.exe" run -t upload --upload-port COM5
+Remove-Item Env:PLATFORMIO_BUILD_FLAGS, Env:PLATFORMIO_BUILD_DIR   # sonra normal sürümü yeniden yükleyin
+```
+
+Açılıştan ~35 sn sonra AYARLAR kendiliğinden ~28 sn kaydırılır, seri loga iki `[BENCH] eski` ve iki `[BENCH] yeni` satırı yazılır, SAAT'e dönülür. Bu sırada ekrana dokunmayın. `lv_timer_handler` ortalaması yalnız kare çizen çağrıları sayar.
+
 ### Bölümlendirme
 
 **Wi-Fi ile güncelleme (madde 38):** iki uygulama bölümü (`app0`, `app1`) ve `otadata` OTA'yı mümkün kılar; web panelinden yüklenen sürüm boştaki bölüme yazılır. **Elle geri dönüş:** yeni sürüm açılıp Wi-Fi'a bağlandıysa "sağlam" işaretlenir ve otomatik geri dönüş olmaz; sorunlu bir sürümden kurtulmak için eski `firmware.bin`'i yine "Yazılım güncelle" ile ya da USB ile (`pio run -t upload`, her zaman çalışır) yükleyin. USB yüklemesi uygulamayı `app0`'a yazar ve `0xe000`'a `boot_app0.bin` yazarak `otadata`'yı sıfırlar: OTA'dan sonra `app1`'den açılan kart da USB yüklemesinden sonra `app0`'daki yeni sürümle açılır (NVS ayarları korunur).
@@ -533,6 +546,8 @@ unall.ps1` 388 test 0 hata (yeni: `test_wifilist/test_tarama_tekillestirme`, `te
 **APRS mesajları + ack, cihazda APRS harita zoom, Wi-Fi ile güncelleme (2026-12-11, madde 32, 34, 38):** `pio run` **SUCCESS**, statik RAM **60 964 B** (%18.6; +224 B: madde 32 +152 B, madde 34 + 38 +72 B), Flash **1 929 595 B** (%29.4; +20 948 B: `lib/aprsmsg`, `Update` kütüphanesi, web sayfası, OTA penceresi). Çalışma anında: mesaj listesi ~3,5 KB + tekrar eleme ~1 KB + metin tamponu 6 KB **PSRAM**'de; OTA sırasında `Update` kütüphanesinin 4 KB sektör tamponu dahili RAM'den (yalnız yükleme süresince). Kendi dosyalarımızda derleyici uyarısı yok (yalnız LVGL başlığının bilinen `-Wdeprecated-enum-enum-conversion` uyarısı). Host testleri: **469 test, 0 hata** (yeni `test_aprsmsg` 14, `test_otachk` 3, `test_aprsmap` +4; MSVC + ASan; web JS 17 test).
 
 **DX yarışma takvimi (2026-12-26, madde 44):** `pio run` **SUCCESS**, statik RAM **61 524 B** (%18.8), Flash **1 953 335 B** (%29.8). Çalışma anında ~250 KB **PSRAM** (üç tablo, ayrıştırıcı, satır dizini). Kendi dosyalarımızda derleyici uyarısı yok. Host testleri: **513 test, 0 hata** (yeni `test_contest` 20, MSVC + ASan; web JS 18). Ekran ayrıca gerçek LVGL 8.3 ile bilgisayarda çizdirilip düğme ve metin sığması gözle denetlendi.
+
+**Wi-Fi tarama, çekim koruması, AYARLAR kaydırması (2027-01-01, madde 43, 45, 46):** `pio run` **SUCCESS**, statik RAM **61 612 B** (%18.8, +88 B), Flash **1 957 275 B** (%29.9). `SCROLL_BENCH` derlemesi de temiz. Host testleri 522/522. Kartta denenmedi.
 
 ### Font ve ülke tablosu üretimi
 
@@ -1003,7 +1018,7 @@ Web denemelerini bilgisayarda ve telefonda yapın; tarayıcı geliştirici araç
 153. Başka bir sekmede (ya da cihazdan sonra) şifre değiştiyse, eski şifreyi saklayan sekmede ilk yetkili işlem 401 alır ve pencere yeniden açılır; doğru şifreyle işlem tamamlanır.
 154. Web SAAT: UTC kutusuna tıklayın (2026-12-07 sonrası şifre sorulmaz, bkz. 160) → web'de yalnız UTC büyük, üst çubukta Local saati; **cihaz ekranında da** SAAT yalnız UTC büyük görünür. Büyük saate tıklayınca iki saate dönülür, üst çubuktaki saat gizlenir (cihazdaki gibi). Cihazda saate dokunun → en geç 10 sn içinde web aynı görünüme geçer.
 155. Web APRS: +/− ve fare tekerleği ölçeği ×1-×16 arasında değiştirir (etiket `×2.3` gibi), tekerlekte imlecin altındaki nokta yerinde kalır; ×1'deyken tekerlek sayfayı kaydırır. Yakınken sürükleyince harita kayar, filtre dairesinin dışına kaçmaz; Sıfırla → ×1 ve merkez. Telefonda iki parmakla yakınlaşır; ×1'de tek parmakla sayfa aşağı kayar. 10 sn'lik yenilemede yakınlık korunur.
-156. Web AYARLAR → Kayıtlı Wi-Fi ağları → "Ağları tara": Wi-Fi bağlıyken 2-5 sn içinde liste (SSID, dBm ve çubuk, Açık/Şifreli, kayıtlı olanlarda "(kayıtlı)"), en güçlü önce, aynı SSID bir kez; seri logda `[WiFi] Web taramasi: N kayit, M ag`. Tarama sırasında panel bağlantısı kopmaz, ekran takılmaz, DX cluster sürer. "Seç" → SSID kutuya dolar, imleç şifrede; açık ağda şifre kutusunda "açık ağ: boş bırakın".
+156. Web AYARLAR → Kayıtlı Wi-Fi ağları → "Ağları tara": Wi-Fi bağlıyken 2-5 sn içinde liste (SSID, dBm ve çubuk, Açık/Şifreli, kayıtlı olanlarda "(kayıtlı)"), en güçlü önce, aynı SSID bir kez; seri logda `[WiFi] Ag taramasi: N kayit, M ag`. Tarama sırasında panel bağlantısı kopmaz, ekran takılmaz, DX cluster sürer. "Seç" → SSID kutuya dolar, imleç şifrede; açık ağda şifre kutusunda "açık ağ: boş bırakın".
 157. Seçilen ağı şifresiyle ekleyin → kayıtlı listede görünür; tarama sonrası kayıtlı ağların "Son RSSI" sütunu da tazelenir. Taramayı arka arkaya iki kez başlatın → ikinci istek yeni tarama açmaz, ilkinin sonucunu bekler.
 158. **Titreme (web sekmesi açıkken):** önce eski yazılımla, sonra bununla: web panelini SAAT sekmesinde açık bırakıp ekranı 2 dk izleyin. Titreme 10 sn'lik aralıklarla mı geliyordu, not edin. Yeni yazılımda: (a) normal açıkken titreme ya yok ya da belirgin azalmış; (b) tarayıcı sekmesini arka plana alınca (başka sekmeye geçin) Ağ sekmesinde hiç istek yok; (c) sayfayı yenileyince `/` ve (APRS'te) `/api/coast` 304 döner. Hâlâ titriyorsa hangi web sekmesinde (Saat/DX/APRS…) ve sayfa ilk yüklenirken mi, sürekli mi olduğunu not edin.
 159. **Bellek:** web paneli açıkken 5 dk sonra web Ayarlar'daki "Boş dahili RAM (en düşük ...)" değerini not edin; tarama tamponları PSRAM'de, bu işten önceki değerden en çok 1-2 KB düşmesi beklenir.
@@ -1053,6 +1068,17 @@ Web denemelerini bilgisayarda ve telefonda yapın; tarayıcı geliştirici araç
 203. **Ayarlar (madde 44):** süre, açılış görünümü, hatırlatma cihazdan ve webden değişiyor, iki tarafta aynı; yedek dosyasında `ctDays`, `ctView`, `ctRem` var ve geri yükleniyor. Süreyi 1 aydan 3 aya alınca bir ek indirme yapılır, geri alınca yapılmaz.
 204. **Dahili RAM (madde 44):** seri logda `takvim` etiketli bellek satırı; en düşük dahili boş değer önceki sürümle (~139 KB) karşılaştırılmalı.
 205. **OTA ile birlikte (madde 44):** takvim indirildikten hemen sonra OTA başlatın → OTA sorunsuz bitmeli, takvim sonraki açılışta görünmeli.
+
+**U. Wi-Fi tarama, çekim koruması, AYARLAR kaydırması (2027-01-01, "Sonraki adımlar" 43, 45, 46)**
+
+206. **Cihazda tarama (madde 43):** AYARLAR → Kayıtlı Wi-Fi ağları → "Ağları tara": pencere açılır, "Taranıyor...", 2-5 sn sonra liste (ad, renkli Wi-Fi simgesi, dBm, Açık/Şifreli, "kayıtlı"), en güçlü önce, aynı ad bir kez, en çok 20. Seri logda `[WiFi] Ag taramasi: N kayit, M ag`. "Yeniden tara" ve "Kapat" çalışır.
+207. **Listeden ekleme (madde 43):** şifreli bir ağa dokunun → klavye açılır, şifre gizli, "Göster/Gizle" çalışır; 8 karakterden kısa şifre reddedilir; Kaydet → "Kaydedildi", satırda "kayıtlı", AYARLAR listesinde görünür, kart yeniden başlayınca kalır. Seri logda şifre **görünmemeli**. Kayıtlı ağda yeni şifre eskisinin yerine geçer. Açık ağda şifre sorulmaz.
+208. **Liste dolu (madde 43):** 10 kayıt varken kayıtlı olmayan bir ağa dokunun → "liste dolu" uyarısı, hiçbir kayıt silinmez.
+209. **Bağlı değilken tarama (madde 43):** modem kapalıyken "Ağları tara" → liste yine gelir (süren bağlanma denemesi kesilir), seçilen ağ kaydedilince kart ona bağlanır. Web ve cihazdan aynı anda tarama: ikisi de aynı sonucu gösterir.
+210. **Ağ adındaki özel karakter (madde 43):** emojili bir erişim noktası adı `?` ile görünür, kaydedilince yine de bağlanır.
+211. **Çekimler (madde 45):** `[SOLAR] OK`, `[WX] OK`, uydu verisi ve `[TAKVIM] OK` eskisi gibi; bir gün boyunca bekçi zamanlayıcı kaynaklı yeniden başlama yok.
+212. **AYARLAR kaydırması (madde 46):** sayfayı yukarı/aşağı kaydırın; saniyede bir takılma azalmış olmalı. `SCROLL_BENCH` derlemesindeki `eski`/`yeni` satırlarını karşılaştırıp not edin.
+213. **AYARLAR yazıları (madde 46):** sekme açılınca Durum, APRS, CAT ve pil yazıları hemen güncel; RSSI ve boş RAM 5 sn'de bir değişir; kaydırırken donar, bırakınca tazelenir. Üst çubuk (saat, Wi-Fi, DXC, pil) her sekmede ve kaydırırken çalışır. Web'den pil ölçümünü açınca üst çubukta görünür.
 
 ## Yapılacaklar (kullanıcının seçtikleri, 2026-12-04)
 
@@ -1238,7 +1264,10 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
 38. ~~**Wi-Fi üzerinden güncelleme (OTA)**~~ **yapıldı (2026-12-11), kartta doğrulanacak** (test listesi, madde 188-193): `POST /api/ota` (multipart), şifre boşken 403, portalda kapalı, `lib/otachk` başlık/boyut denetimi (`test_otachk` 3 test), web görevinde (dahili yığın) `Update` ile yazım, ekranda ilerleme, yükleme sırasında harita ve TLS çekimleri bekler. Rollback: çerçevede `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` bulundu; `verifyRollbackLater()` + ekran/Wi-Fi sonrası `esp_ota_mark_app_valid_cancel_rollback()`. Elle geri dönüş notu: "Bölümlendirme".
 39. ~~**Ayar yedeği (dışa/içe aktarma)**~~ **yapıldı (2026-12-10), kartta doğrulanacak** (test listesi, madde 172-174): `GET /api/backup`, `POST /api/restore`; şifre/Wi-Fi/passcode dosyaya girmez; şifre boşken geri yükleme 403. JSON ayrıştırıcı `lib/webcfg` `wcJsonEach` (host testli).
 42. ~~**Boş web şifresi = şifre sorulmaz**~~ **yapıldı (2026-12-10), kartta doğrulanacak** (test listesi, madde 170-171, 174): geçerli uzunluk 0 ya da 4-32; boşa geçerken onay (web `confirm`, cihazda pencere); `authOn` `/api/state` ve `/api/settings`'te. Tehlikeli işlemler (geri yükleme, ileride OTA - madde 38) için ortak denetim `webAuthRequiredForDanger()`; şifre boşken kapalı.
+43. ~~**Cihaz ekranında Wi-Fi tarama**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 206-210): "Ağları tara" penceresi, web paneliyle ortak tarama (`wifiScanRequest`), listeden seçip şifreyle ekleme, liste doluysa uyarı.
 44. ~~**DX yarışma takvimi**~~ **yapıldı (2026-12-26), kartta doğrulanacak** (test listesi, madde 194-205): TAKVİM sekmesi, bkz. "Yarışma takvimi". Açık nokta: "Büyükler" listesinin seçimi kullanıcı tarafından onaylanmadı.
+45. ~~**Diğer internet çekimlerinde bekleme ve süre sınırı**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 211): hava, TLE, solar ve takvim ortak `GuardSink` / `httpBodyTo` (`src/net.cpp`) ile iner; sınırlar `lib/netguard`.
+46. ~~**AYARLAR kaydırmasındaki takılma**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 212-213): AYARLAR yazıları yalnız sekme açıkken, metin değişince ve kaydırma yokken yazılır; DX tablosu ve flash önbelleği kaydırma bitene kadar bekler; `SCROLL_BENCH` ölçümü. Yetmezse AYARLAR menüye bölünecek (ayrı onay).
 
 ## Sorun olursa yedeğe dönüş
 

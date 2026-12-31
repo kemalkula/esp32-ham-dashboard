@@ -52,6 +52,10 @@ int wlAddOrUpdate(WlList &l, const char *ssid, const char *pass) {
     return i;
 }
 
+bool wlWouldEvict(const WlList &l, const char *ssid) {
+    return l.count >= WL_MAX && wlFind(l, ssid) < 0;
+}
+
 bool wlRemove(WlList &l, int idx) {
     if (idx < 0 || idx >= l.count) return false;
     for (int k = idx; k + 1 < l.count; k++) l.e[k] = l.e[k + 1];
@@ -176,6 +180,37 @@ size_t wlScanMerge(const WlScanRaw *raw, size_t nRaw, WlScanItem *out, size_t ma
     }
     return n;
 }
+
+static bool fontHas(uint32_t c) {
+    if (c >= 0x20 && c <= 0x7E) return true;
+    static const uint16_t X[] = {0xB0, 0xB1, 0xB7, 0xC7, 0xD6, 0xDC, 0xE7, 0xF6, 0xFC,
+                                 0x11E, 0x11F, 0x130, 0x131, 0x15E, 0x15F};
+    for (size_t i = 0; i < sizeof(X) / sizeof(X[0]); i++) if (X[i] == c) return true;
+    return false;
+}
+
+void wlDisplayName(const char *ssid, char *out, size_t n) {
+    if (!out || n == 0) return;
+    size_t k = 0;
+    const unsigned char *p = (const unsigned char *)(ssid ? ssid : "");
+    while (*p) {
+        size_t len = *p < 0x80 ? 1 : (*p >= 0xC2 && *p <= 0xDF) ? 2 : (*p & 0xF0) == 0xE0 ? 3 : (*p >= 0xF0 && *p <= 0xF4) ? 4 : 0;
+        uint32_t c = len == 1 ? *p : len ? (uint32_t)(*p & (0x7F >> len)) : 0;
+        for (size_t i = 1; i < len; i++) {           // NUL devam baytı değildir: dizi dışına çıkılmaz
+            if ((p[i] & 0xC0) != 0x80) { len = 0; break; }
+            c = (c << 6) | (p[i] & 0x3F);
+        }
+        const bool ok = len && fontHas(c);
+        const size_t w = ok ? len : 1;
+        if (k + w >= n) break;
+        if (ok) memcpy(out + k, p, len); else out[k] = '?';
+        k += w;
+        p += len ? len : 1;
+    }
+    out[k] = '\0';
+}
+
+int wlSignalLevel(int rssi) { return rssi >= -60 ? 3 : rssi >= -75 ? 2 : 1; }
 
 // ---------------------------------------------------------------------
 //  Eski 5'lik NVS kaydından taşıma

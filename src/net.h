@@ -7,8 +7,9 @@
 //   clusterTask : telnet DX cluster -> spot halkası (spotRingPush, PSRAM)
 void netStart();
 
-// Web paneli "Ağları tara" (AYARLAR > Wi-Fi). Tarama Wi-Fi görevinde asenkron
-// yapılır (WiFi.scanNetworks(true)); çağıran görev beklemez.
+// "Ağları tara" (web paneli ve cihazda AYARLAR > Wi-Fi). Tarama Wi-Fi görevinde
+// yapılır; çağıran görev beklemez. Bağlıyken asenkron (WiFi.scanNetworks(true));
+// bağlı değilken süren bağlanma denemesi kesilir, yeni turun taraması kullanılır.
 #include <stdint.h>
 #include "wifilist.h"
 #define WIFI_SCAN_MAX     24     // listede en çok bu kadar tekil SSID
