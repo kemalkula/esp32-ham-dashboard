@@ -30,6 +30,7 @@
 #include "sat.h"
 #include "aprs_is.h"
 #include "aprsmap.h"
+#include "phone_loc.h"
 #include "contest_cal.h"
 #include "cat.h"
 #include "reset_log.h"
@@ -3835,6 +3836,62 @@ static lv_obj_t *mkInfo(lv_obj_t *p, lv_coord_t x, lv_coord_t y, lv_coord_t w, l
     return l;
 }
 
+// ---- Telefondan konum (madde 48, DENEME): kare kod penceresi ----
+static lv_obj_t *s_plBox = nullptr, *s_plInfo = nullptr;
+static uint32_t  s_plSeq = 0;
+static bool      s_plDone = false;
+
+static void onPlClose(lv_event_t *) { lv_obj_del_async(s_plBox); s_plBox = s_plInfo = nullptr; phoneLocCancel(); }
+
+static void onPhoneLoc(lv_event_t *) {
+    if (s_plBox) return;
+    bool net = WiFi.status() == WL_CONNECTED;
+    s_plBox = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(s_plBox, 720, 400);
+    lv_obj_center(s_plBox);
+    lv_obj_set_style_bg_color(s_plBox, lv_color_hex(0x1A222B), 0);
+    lv_obj_set_style_border_color(s_plBox, lv_color_hex(0x4B5F6D), 0);
+    lv_obj_clear_flag(s_plBox, LV_OBJ_FLAG_SCROLLABLE);
+    char url[160];
+    bool ok = net && phoneLocBegin(WiFi.localIP().toString().c_str(), url, sizeof(url));
+    if (ok) {
+        lv_obj_t *qr = lv_qrcode_create(s_plBox, 300, lv_color_black(), lv_color_white());
+        ok = qr && lv_qrcode_update(qr, url, strlen(url)) == LV_RES_OK;
+        if (qr) {
+            lv_obj_set_style_border_color(qr, lv_color_white(), 0);
+            lv_obj_set_style_border_width(qr, 12, 0);          // kameranın aradığı beyaz kenar
+            lv_obj_set_pos(qr, 4, 16);
+        }
+    }
+    lv_obj_t *t = mkInfo(s_plBox, 350, 16, 330, 190, COL_TEXT);
+    lv_label_set_text(t, ok ? "Telefonun kamerasıyla okut.\n\nAçılan sayfada \"Konumumu al\"a bas ve izin ver.\n\n"
+                              "Telefon ve pano aynı ağda olmalı. Telefonun paylaştığı internet de olur."
+                            : net ? "Kare kod oluşturulamadı." : "Wi-Fi bağlı değil.");
+    s_plInfo = mkInfo(s_plBox, 350, 206, 330, 96, COL_TEXT);
+    mkBtn(s_plBox, 350, 310, 160, 48, "Kapat", onPlClose, lv_color_hex(0x37474F));
+    PhoneLocView v;
+    phoneLocView(v);
+    s_plSeq = v.seq;
+    s_plDone = !ok;
+}
+
+static void plTick() {                                         // uiTick'ten
+    if (!s_plBox || s_plDone) return;
+    PhoneLocView v;
+    phoneLocView(v);
+    char b[200];
+    if (v.seq != s_plSeq) {
+        char loc[12];
+        latLonToLoc(v.lat, v.lon, loc);
+        snprintf(b, sizeof(b), "Alındı: %s\nDoğruluk yaklaşık %u m\nDeneme: kayıtlı lokatör değişmedi.", loc, (unsigned)v.accM);
+        s_plDone = true;
+    } else if (!v.live) {
+        strlcpy(b, "Kodun süresi doldu ya da iptal oldu. Kapatıp yeniden aç.", sizeof(b));
+        s_plDone = true;
+    } else snprintf(b, sizeof(b), "Bekleniyor... %u:%02u", (unsigned)(v.leftS / 60), (unsigned)(v.leftS % 60));
+    if (strcmp(lv_label_get_text(s_plInfo), b)) lv_label_set_text(s_plInfo, b);
+}
+
 // 1) İstasyon: iki kart, tek Kaydet (hepsi doğrulanmadan hiçbiri yazılmaz)
 static void buildSecStation(lv_obj_t *sec) {
     lv_obj_t *p = mkSection(sec, 0, 170, "İstasyon ve operatör");
@@ -3842,7 +3899,7 @@ static void buildSecStation(lv_obj_t *sec) {
     taLoc    = mkTa(p, 180, 24, 120, "Lokatör", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_textarea_set_accepted_chars(taCall, TRKB_ACCEPT_CALL);   // Türkçe harf girilemez
     lv_textarea_set_accepted_chars(taLoc, TRKB_ACCEPT_LOC);
-    mkHint(p, 314, 48, "Çağrı, lokatör: yalnız A-Z 0-9 /\nAd soyadda Türkçe harf olabilir.");
+    mkBtn(p, 314, 46, 298, 44, "Telefondan al (deneme)", onPhoneLoc, lv_color_hex(0x1D5D8C));
     taOpName = mkTa(p, 0,   90, 290, "Ad Soyad (açılış ekranı)", OP_NAME_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
     taOpMail = mkTa(p, 300, 90, 312, "E-posta (açılış ekranı)", OP_EMAIL_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
 
@@ -4486,6 +4543,7 @@ static void uiTick(lv_timer_t *) {
         lastWxMin = now / 60;
         updateWeather();
     }
+    plTick();                            // madde 48: telefondan konum penceresi
     swTick();                            // madde 43: "Ağları tara" penceresi
     if (!scrolling) pollSpots();         // DX tablosu: sekme kapalıyken de kurulur, onlarca ms sürebilir
     otaUiTick();                         // madde 38: güncelleme penceresi

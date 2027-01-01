@@ -44,6 +44,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
+#include "phone_loc.h"
 #include <esp_heap_caps.h>
 
 #ifndef WEB_PASS
@@ -1445,6 +1446,28 @@ static void hRoot() {
     sendPaced(WEB_PAGE_HTML, n);
 }
 
+// Madde 48: telefondan konum. Web şifresi yerine ekrandaki kare kodda duran tek
+// kullanımlık kod aranır (panonun başında olmak gerekir).
+static void hPhonePage() {
+    s_srv->sendHeader("Cache-Control", "no-store");
+    s_srv->send_P(200, "text/html; charset=utf-8", PHONE_LOC_PAGE);
+}
+
+static void hPhonePost() {
+    char loc[12] = "";
+    PlResult r = phoneLocSubmit(argStr("tok").c_str(), argStr("lat").c_str(), argStr("lon").c_str(), argStr("acc").c_str(), loc);
+    Serial.printf("[KONUM] Telefondan istek: sonuc %u\n", (unsigned)r);   // konum loga yazılmaz
+    if (r == PL_BAD_DATA) { sendErr(400, "Konum verisi geçersiz"); return; }
+    if (r != PL_OK) { sendErr(403, "Kod geçersiz ya da süresi doldu. Panoda yeni kare kod aç."); return; }
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKBool(w, "ok", true);
+    jwKStr(w, "loc", loc);
+    jwObjClose(w);
+    sendJson(w);
+}
+
 static void hNotFound() { sendErr(404, "bulunamadı"); }
 
 // ---------------------------------------------------------------------
@@ -1474,6 +1497,8 @@ static void setupRoutes() {
     s_srv->on("/api/aprs", HTTP_GET, hAprs);
     s_srv->on("/api/aprs/messages", HTTP_GET, hAprsMsgs);   // şifre doluysa yetkili
     s_srv->on("/api/ota", HTTP_POST, hOtaDone, hOtaUpload);  // madde 38: şifre boşken 403
+    s_srv->on("/konum", HTTP_GET, hPhonePage);
+    s_srv->on("/api/konum", HTTP_POST, hPhonePost);          // tek kullanımlık kodla
     s_srv->onNotFound(hNotFound);
     static const char *hdrs[] = {"Authorization", "If-None-Match"};
     s_srv->collectHeaders(hdrs, 2);

@@ -88,6 +88,7 @@
 #define LV_USE_SWITCH           1
 #define LV_USE_SLIDER           1
 #define LV_USE_DROPDOWN         1
+#define LV_USE_QRCODE           1   /* telefondan konum (madde 48) */
 #define LV_USE_CANVAS           1   /* açılış bayrağı */
 
 /* ---- Tema ---- */
