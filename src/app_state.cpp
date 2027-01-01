@@ -259,6 +259,22 @@ void amViewSaveNvs(const float v[4]) {
     p.end();
 }
 
+// Madde 47: harita tam genişlik mi (1) panelli mi (0)
+bool amWideLoadNvs() {
+    Preferences p;
+    p.begin(NVS_NS, true);
+    bool w = p.getBool("amWide", false);
+    p.end();
+    return w;
+}
+
+void amWideSaveNvs(bool wide) {
+    Preferences p;
+    p.begin(NVS_NS, false);
+    p.putBool("amWide", wide);
+    p.end();
+}
+
 void setIpStr(const char *ip) {
     xSemaphoreTake(g_dataMutex, portMAX_DELAY);
     strlcpy(s_ipStr, ip ? ip : "-", sizeof(s_ipStr));

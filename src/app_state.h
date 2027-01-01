@@ -146,6 +146,8 @@ void aprsPassSet(int v);
 // blob = {R(km), z, ox, oy}; doğrulama lib/aprsmap amZoomLoad.
 bool amViewLoadNvs(float out[4]);
 void amViewSaveNvs(const float v[4]);
+bool amWideLoadNvs();                          // madde 47: harita tam genişlik mi
+void amWideSaveNvs(bool wide);
 
 // ---- DX spot halkası (en yeni üstte), PSRAM'de, g_dataMutex altında ----
 #define SPOT_RING 60

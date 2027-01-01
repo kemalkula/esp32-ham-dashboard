@@ -40,7 +40,9 @@ Bu projenin kodu **MIT lisansı** ile dağıtılır (bkz. [LICENSE](LICENSE)). K
 | [Montserrat](https://github.com/JulietaUla/Montserrat) fontu | SIL Open Font License 1.1 | `src/fonts/` (lv_font_conv ile üretildi) |
 | FontAwesome simgeleri (LVGL kopyası) | SIL OFL 1.1 | Font içindeki simgeler |
 | [Natural Earth](https://www.naturalearthdata.com/) 1:110m | Kamu malı | Gray line harita maskesi |
-| [Natural Earth](https://www.naturalearthdata.com/) 1:10m coastline | Kamu malı | APRS haritası kıyı çizgisi (`tools/gen_coast.py`) |
+| [Natural Earth](https://www.naturalearthdata.com/) 1:10m coastline | Kamu malı | Web panelindeki APRS haritasının kıyı çizgisi (`tools/gen_coast.py`) |
+| [Natural Earth](https://www.naturalearthdata.com/) 1:10m land, admin 0/1 | Kamu malı | Cihazdaki APRS haritası: kara, ülke ve il sınırı (`data/harita.bin`) |
+| [OpenStreetMap](https://www.openstreetmap.org/copyright) | © OpenStreetMap contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) | Cihazdaki APRS haritası: yollar, göller, yer adları (`data/harita.bin`; bu dosya MIT değil ODbL altındadır) |
 | [Hamlib](https://github.com/Hamlib/Hamlib) `rigs/kenwood/kenwood.c`, `ts480.c` | LGPL-2.1 (yalnız okundu, kod alınmadı) | TS-480 CAT komut biçimlerinin doğrulanması (`lib/cat480`) |
 | [Open-Meteo](https://open-meteo.com/) | Veri CC BY 4.0, ücretsiz API yalnız ticari olmayan kullanım | Hava durumu (atıf ekranda) |
 | [hamqsl.com](https://www.hamqsl.com/) (N0NBH) | Kamuya açık XML | Güneş ve yayılım verisi |
@@ -215,6 +217,8 @@ telsiz-panosu/
 ├─ tools/gen_fonts.ps1     Türkçe fontları üretir (lv_font_conv)
 ├─ tools/gen_cty.py        cty.dat -> lib/ctydb/src/cty_data.cpp
 ├─ tools/gen_coast.py      Natural Earth 1:10m coastline -> lib/aprsmap/src/coast_data.cpp (bölge kırpma, sadeleştirme)
+├─ tools/gen_map.py        Natural Earth + OpenStreetMap -> data/harita.bin (sadeleştirme, bölünmüş yolları birleştirme, parçalama)
+├─ data/harita.bin         APRS haritasının vektör verisi (~1,6 MB, firmware'e gömülür; ODbL)
 ├─ tools/gen_landmask.py   Natural Earth 1:110m land -> lib/graymap/src/landmask_data.cpp (yalnız Python stdlib)
 ├─ test/
 │  ├─ fixtures/            gerçek hamqsl solarxml.php (2026-12-04) ve Open-Meteo (2026-12-05) yanıtları
@@ -236,6 +240,7 @@ telsiz-panosu/
 │  ├─ test_aprs/           APRS101 örnek paketleri, Mic-E, sıkıştırılmış, tablo, alarm kuralları
 │  ├─ test_cat480/         izin listesi (TX/PS/PC/AN/EX/AI reddi, kaba kuvvet), akış sınırları/taşma, IF/FA/MD/ID, QSY uyarısı
 │  ├─ test_aprsmap/        izdüşüm (hamcalc ile), halkalar, kapsama, kırpma/çizim taşması, kıyı verisi, etiketler
+│  ├─ test_vmap/           vektör harita: kara/deniz/göl doğruluğu, görünümler arası tutarlılık, bozuk veri, yer adları
 │  ├─ test_notify/         halka, sessiz aralık, cooldown, UTF-8 kısaltma
 │  ├─ test_aprsmsg/        alıcı eşleme (TA1KEA/TA1KE1 ret), msgno, ack/rej, süzgeç, tekrar, hız sınırı, gönderme izni, logresp
 │  ├─ test_otachk/         uygulama başlığı, boyut, yüzde
@@ -686,6 +691,7 @@ Doğrulama: `test_satpass` SGP4 ile Türksat 4A için az 160,30° / el 39,64°, 
 - **İzdüşüm:** merkezden eşit uzaklıklı (azimuthal equidistant), merkez lokatörün merkezi (kırmızı artı), kuzey yukarı ("K"). Haritadaki her nokta merkezden gerçek büyük daire mesafesi ve kerterizinde (küre R = 6371 km, `lib/hamcalc` ile aynı; test: 400 rastgele noktada fark < 50 m + %0,01 ve < 0,1°).
 - **Ölçek ve halkalar:** dış halka = APRS-IS `r/` filtre yarıçapı (`aprsRad`, 150 px). İç halkalar R/4 ve R/2'nin altındaki en yakın 1-2-2,5-5 değerleri (ör. 50 km → 10 / 25 / 50; 100 km → 25 / 50 / 100; 500 km → 100 / 250 / 500). Alarm yarıçapı (`aprsAl`) sarı halka; dış halkadan büyükse çizilmez ("harita dışı" yazar).
 - **İstasyonlar:** nokta + çağrı etiketi. Sarı = alarm yarıçapı içinde (çevresinde halka), mavi = hareketli, beyaz = sabit. Hareketli ve rotası bilinen istasyonda 16 px'lik yön oku. Eski paketler soluk: `aprsAge` süresinin ilk %25'inde tam parlak, sonra doğrusal olarak ~%30'a iner. Etiket çakışma önleme: en yakın istasyon önce, 8 aday konum (sağ, sol, üst, alt, çaprazlar); başka etiket ya da noktayla çakışmayan ilk konum; hiçbiri yoksa yalnız nokta. Dış halkanın dışındaki (ör. yarıçap küçültülünce eskiden kalan) istasyonlar çizilmez, sayısı panelde yazılır.
+- **Vektör altlık (cihaz, madde 47, 2027-01-01):** cihazdaki harita artık `lib/aprsmap/src/vmap.{h,cpp}` ile çizilir; aşağıdaki kıyı çizgisi yalnız web panelinde kullanılır. Veri `data/harita.bin` (1,57 MB, `board_build.embed_files`): kara 30–48° K / 10–70° D; yol, göl, sınır ve 12 759 yer adı Türkiye ve çevresi (34,8–43,8° K / 23,8–45,8° D). Üç ayrıntı düzeyi var (0,95 ve 4,5 px/km'de geçer). Dolgu tek-çift kuralıyla, çizgiler kenar yumuşatmalı. PSRAM'de 3 tampon (altlık, hazırlanan ve gösterilen kare; 1,47 MB): altlık yalnız görünüm ya da konum değişince, istasyonlar her yeni pakette çizilir; yarım kare görünmez; yakınlık değişince eski kare hemen ölçeklenip gösterilir. Kartta ölçülen çizim 0,36–0,54 sn (açılıştaki ilk dakikada 1–2,5 sn), en uzun LVGL dilimi 27 ms. Yeniden üretim: `python -I -X utf8 tools/gen_map.py <ham veri klasörü>` (kaynak adresleri ve sorgular betikte).
 - **Kıyı çizgisi (vektör):** Natural Earth 1:10m coastline (kamu malı). Kaynak dosya: GitHub `nvkelso/natural-earth-vector` master, `geojson/ne_10m_coastline.geojson` (10 110 735 B), VERSION 5.2.0-pre, SHA-256 `6f75ae0e0de157b14946e2255eb1f5486d9a13819032e26d4610852d296788f6`, indirme 2026-12-06. `tools/gen_coast.py` (yalnız Python standart kütüphanesi) sabit bir bölgeyi kırpar: merkez 40,98°K 28,54°D (KN40GX; 2026-12-07'de 41,98°K'den taşındı, bkz. "Sonraki adımlar" 21), 520 km'lik dairenin kutusu (enlem 36,30…45,66, boylam 21,85…35,23); Liang-Barsky kırpma, Douglas-Peucker 10 m, 0,00025° nicemleme, fark kodlaması (int8, sığmazsa kaçış + int16). Sonuç: 74 çizgi, 6 669 nokta, **16 685 B** (`lib/aprsmap/src/coast_data.cpp`; üretim: `python -I tools/gen_coast.py tools/data/ne_10m_coastline.geojson --center=40.98,28.54`, aynı kaynak dosya, SHA-256 aynı; eski merkezle yeniden üretim depodaki eski dosyayı birebir verdi). Ham dosya depoda yok; yeniden üretmek için:
   ```powershell
   python tools/gen_coast.py --download          # ya da: python tools/gen_coast.py <yerel ne_10m_coastline.geojson>
@@ -1104,6 +1110,16 @@ Web denemelerini bilgisayarda ve telefonda yapın; tarayıcı geliştirici araç
 225. **Eve dön:** cihazda düğme, web Ayarlar'da düğme → lokatör ev değerine döner, SAHADA kalkar.
 226. **Tek kullanım:** aynı telefon sayfasından ikinci kez gönderin ya da 5 dakika bekleyin → "Kod geçersiz ya da süresi doldu".
 227. **Yedek:** sahadayken alınan yedekte `loc` ev lokatörüdür.
+
+**Y. Şık APRS haritası (madde 47, 2027-01-01)**
+
+228. **Görünüm:** APRS → Harita: dolu kara/deniz, turuncu otoyollar, yer adları; sağ altta "© OpenStreetMap". Kırmızı artı İstanbul'un batısında doğru yerde.
+229. **Yakınlaştırma:** + ile her adımda yeni yollar ve ilçe/semt adları açılır; adlar üst üste binmez, düğmelerin altına girmez. Eski görüntü hemen büyür, ayrıntı yaklaşık yarım saniyede gelir (açılıştan sonraki ilk dakikada 2–3 sn sürebilir).
+230. **Sürükleme:** x2 ve üstünde parmakla kaydır → bırakınca harita geri zıplamadan yeni yerinde tamamlanır. Arka arkaya hızlı kaydırma ve +/− karışık: takılma, bozuk görüntü yok.
+231. **Geniş:** sağ üstteki "Geniş" → harita bütün genişliği kaplar, kırmızı artı aynı yerde kalır; kartı kapatıp açınca geniş kalır (seçimden 10 sn sonra kaydedilir).
+232. **Ayrıntı:** istasyona dokun → altta bilgi satırı ve beyaz halka; yeniden dokun ya da boş yere dokun → kapanır.
+233. **Sahada:** "Telefondan al" ile başka bir ilde konum alınca harita oranın yolları ve adlarıyla açılır.
+
 
 ## Yapılacaklar (kullanıcının seçtikleri, 2026-12-04)
 

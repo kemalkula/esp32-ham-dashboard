@@ -30,6 +30,7 @@
 #include "sat.h"
 #include "aprs_is.h"
 #include "aprsmap.h"
+#include "vmap.h"
 #include "phone_loc.h"
 #include "qth.h"
 #include "contest_cal.h"
@@ -1681,6 +1682,7 @@ static uint32_t  s_amsgSeen = 0xFFFFFFFF;
 static void updateAprsMsgs();
 static void amShowMode();                    // APRS haritası (aşağıda)
 static void amBuild(lv_obj_t *tab);
+static void showObj(lv_obj_t *o, bool on);
 
 static void onAprsSort(lv_event_t *) {
     s_aprsByDist = !s_aprsByDist;
@@ -1864,70 +1866,103 @@ static void aprsTick(time_t now) {
 }
 
 // ---------------------------------------------------------------------
-//  APRS haritası (README 20): lib/aprsmap (saf, testli)
+//  APRS haritası (README 20, madde 34 ve 47): lib/aprsmap (saf, testli)
 // ---------------------------------------------------------------------
-// Yerleşim: tuval (0,30) 440x316 | sağ panel (448,30) 328x316 (açıklama,
-// en yakınlar, kıyı uyarısı). Tuval tamponu PSRAM'de, harita görünümü ilk
-// açıldığında ayrılır (440x316x2 = 278 080 B). Gray line tamponuyla
-// PAYLAŞILMADI: farklı boyut/adım; paylaşılsa her YAYILIM <-> APRS geçişinde
-// 2,5 sn'lik gray line yeniden çizimi ve o arada bozuk görüntü olurdu.
-// PSRAM'de ~6 MB boş var. Çizim LVGL görevinde, 250 ms'lik uiTick başına
-// bir dilim: dolgu (3 dilim) -> kıyı (dilim başına AM_COAST_PTS nokta) ->
-// halkalar + istasyonlar + etiketler (1 dilim). Yalnız APRS sekmesi +
-// harita görünümü açık ve ekran açıkken; en çok 15 sn'de bir (yeni paket),
-// veri yoksa dakikada bir (soluklaşma), ayar değişince 2 sn içinde.
-#define AM_W 440
+// Yerleşim: tuval (0,30) 440x316 + sağ panel (448,30) 328x316, ya da tam
+// genişlik 776x316 (panel gizli). Konum her iki görünümde x=220'de durur.
+// Altlık (lib/aprsmap/vmap): data/harita.bin, firmware'e gömülü vektör veri.
+// PSRAM'de üç tampon (ilk harita görünümünde ayrılır, 3 x 490 KB): altlık;
+// hazırlanan kare; gösterilen kare. Altlık yalnız görünüm ya da konum
+// değişince çizilir; yeni pakette altlık kopyalanıp istasyonlar ve yazılar
+// eklenir. Kare bitince tamponlar değişir, yarım çizim hiç görünmez.
+// İş LVGL görevinde, ayrı bir zamanlayıcıda AM_SLICE_MS'lik dilimlerle.
+// Yalnız APRS sekmesi + harita görünümü açık ve ekran açıkken; en çok
+// 15 sn'de bir (yeni paket), veri yoksa dakikada bir (soluklaşma).
+#define AM_W 440                              // panelli genişlik (ölçek ve merkez hep buna göre)
+#define AM_WIDE 776
 #define AM_H 316
 #define AM_X 0
 #define AM_Y 30
 #define AM_MARGIN 8
-#define AM_BG_ROWS 106
-#define AM_COAST_PTS 1200
-#define AM_DOT_R 3
+#define AM_SLICE_MS 16
+#define AM_TIMER_MS 8
+#define AM_TAP_PX 8                           // bundan az kayma = dokunma
+#define AM_BOX_TOP 0x0F2536
+#define AM_ATTR "© OpenStreetMap"
 
-struct AmWork {                              // PSRAM (dahili RAM'e yük yok)
-    AmCoastCursor cur;
-    uint8_t  idx[APRS_MAX_ST];
-    int16_t  ax[APRS_MAX_ST], ay[APRS_MAX_ST], lw[APRS_MAX_ST], lh[APRS_MAX_ST];
-    uint16_t col[APRS_MAX_ST];
-    AmBox    box[APRS_MAX_ST];
-    bool     placed[APRS_MAX_ST];
-    char     legend[720];
+extern const uint8_t harita_bin_start[] asm("_binary_data_harita_bin_start");
+extern const uint8_t harita_bin_end[] asm("_binary_data_harita_bin_end");
+
+struct AmHit {                               // karedeki istasyonlar (dokunma için, kareyle birlikte değişir)
+    int     n;
+    int16_t ax[APRS_MAX_ST], ay[APRS_MAX_ST];
+    int64_t heard[APRS_MAX_ST];
+    float   km[APRS_MAX_ST], brg[APRS_MAX_ST];
+    char    call[APRS_MAX_ST][APRS_CALL_MAX];
 };
-static lv_obj_t *s_aprsTabObj, *amCanvas, *amPanel, *amLegend, *amWarn;
-static uint16_t *s_amBuf = nullptr;
+struct AmWork {                              // PSRAM (dahili RAM'e yük yok)
+    uint8_t    idx[APRS_MAX_ST];
+    AmHit      hit[3];                       // s_amBuf ile aynı sıra (0 kullanılmaz)
+    VmBoxes    occ;
+    VmDraw     draw;
+    VmPlaceCur place;
+    char       legend[720];
+};
+static lv_obj_t *s_aprsTabObj, *amCanvas, *amPanel, *amLegend, *amWarn, *amWideBtn, *amWideLbl, *amCard;
+static uint16_t *s_amBuf[3] = {nullptr, nullptr, nullptr};     // 0 altlık, 1-2 kareler
+static uint8_t  *s_amBits = nullptr;
+static int       s_amFront = 1;              // gösterilen kare
 static AmWork   *s_amWork = nullptr;
-enum { AMS_IDLE = 0, AMS_BG, AMS_COAST, AMS_OVERLAY };
+static VmMap     s_amMap;
+static VmFont    s_amF16, s_amF14;
+enum { AMS_IDLE = 0, AMS_PREVIEW, AMS_BASE, AMS_COPY, AMS_STATIONS, AMS_LABELS, AMS_FRAME, AMS_PLACES, AMS_SHOW };
 static uint8_t  s_amStage = AMS_IDLE;
-static int      s_amRow = 0;
 static AmView   s_amView;
 static AmProj   s_amProj;
 static AmSurf   s_amSurf;
-static int32_t  s_amCull[4];
-static AmCover  s_amCover = AM_COVER_NONE;
-static uint32_t s_amLastMs = 0, s_amVerSeen = 0xFFFFFFFF, s_amSetSeen = 0xFFFFFFFF;
+struct AmKey { double lat, lon; float ppk; int cx, cy, w; bool ok; };      // bir tamponun gösterdiği görünüm
+static AmKey    s_amBase = {0, 0, 0, 0, 0, 0, false}, s_amShown = {0, 0, 0, 0, 0, 0, false};
+static int      s_amRow = 0, s_amNear = 0, s_amPlaced = 0, s_amOutside = 0;
+static uint32_t s_amLastMs = 0, s_amVerSeen = 0xFFFFFFFF, s_amSetSeen = 0xFFFFFFFF, s_amAliveMs = 0;
+static uint32_t s_amT0 = 0, s_amBusy = 0, s_amMaxSlice = 0;
 static bool     s_amEver = false, s_amForce = true, s_amAllocFail = false;
-static time_t   s_amDrawnAt = 0;
+static char     s_amSel[APRS_CALL_MAX] = "";  // dokunulan istasyon
+static lv_timer_t *s_amTimer = nullptr;
 // Madde 34: yakınlaştırma / kaydırma. Görünüm RAM'de; NVS'e yalnız değişince,
 // 10 sn hareketsizlikten sonra, en sık 60 sn'de bir ve YALNIZ bu (LVGL) görevden.
 static AmZoom   s_amZoom = {1.0f, 0.0f, 0.0f}, s_amZoomSaved = {1.0f, 0.0f, 0.0f};
 static float    s_amZoomR = 0;               // görünümün ait olduğu filtre yarıçapı (km)
 static bool     s_amZoomLoaded = false, s_amZoomDirty = false, s_amZoomSavedEver = false, s_amNow = false;
+static bool     s_amWide = false, s_amWideSaved = false;       // madde 47: tam genişlik
 static uint32_t s_amZoomChgMs = 0, s_amZoomSaveMs = 0;
 static lv_obj_t *amBox, *amZoomLbl, *amZoomCtl[4];
 static int32_t  s_amDragX = 0, s_amDragY = 0;  // sürüklerken tuvalin geçici kayması (px)
+static int32_t  s_amHoldX = 0, s_amHoldY = 0;  // bırakıldı, yeni kare henüz hazır değil
+static int32_t  s_amMoved = 0;
+static bool     s_amDown = false;
 
 static uint16_t c565(uint32_t rgb) { return amRgb565(rgb); }
-#define AMC_OUT    c565(0x161C24)            // halka dışı (panel rengi)
-#define AMC_IN     c565(0x0D1824)            // halka içi (koyu deniz)
-#define AMC_COAST  c565(0x7CB46A)
-#define AMC_RING   c565(0x3B4C57)
-#define AMC_RINGO  c565(0x78909C)
-#define AMC_ALARM  c565(0xC99A06)
+#define AMC_HALO   c565(0x0B1119)
+#define AMC_RING   c565(0xA0BECD)
+#define AMC_ALARM  c565(0xFFC107)
 #define AMC_CROSS  c565(0xFF1744)
 
 static void amZoomUi();
 static void amZoomChanged();
+static int  amWidth() { return s_amWide ? AM_WIDE : AM_W; }
+
+static bool amGlyph(void *font, uint32_t cp, uint32_t next, VmGlyph &g) {
+    const lv_font_t *f = (const lv_font_t *)font;
+    lv_font_glyph_dsc_t d;
+    if (!f->get_glyph_dsc(f, &d, cp, next)) return false;
+    g.adv = (int16_t)d.adv_w;
+    g.w = (int16_t)d.box_w;
+    g.h = (int16_t)d.box_h;
+    g.x = (int16_t)d.ofs_x;
+    g.y = (int16_t)(f->line_height - f->base_line - d.box_h - d.ofs_y);
+    g.bmp = d.bpp == 4 && d.box_w && d.box_h ? f->get_glyph_bitmap(f, cp) : nullptr;
+    return true;
+}
 
 // ×1 görünümün px/km değeri (yakınlaştırma matematiği bunu temel alır)
 static float amBaseS0(float R) {
@@ -1945,28 +1980,89 @@ static void onAmZoomBtn(lv_event_t *e) {
     amZoomChanged();
 }
 
+static void amMoveCanvas() {
+    if (amCanvas) lv_obj_set_pos(amCanvas, (lv_coord_t)(s_amHoldX + s_amDragX), (lv_coord_t)(s_amHoldY + s_amDragY));
+}
+
+// Dokunulan istasyonun ayrıntı satırı (sol alt); istasyon kaybolduysa gizlenir
+static void amCardUpdate() {
+    const AprsStation *a = nullptr;
+    if (s_amSel[0] && s_aprsView)
+        for (int i = 0; i < s_aprsView->tab.n && !a; i++)
+            if (!strcmp(s_aprsView->tab.st[i].call, s_amSel)) a = &s_aprsView->tab.st[i];
+    const bool on = a && s_aprsMapMode && !s_aprsMsgMode;
+    if (on) {
+        char b[200], sp[20] = "";
+        if (a->speedKmh > 0) snprintf(sp, sizeof(sp), " · %d km/s", a->speedKmh);
+        int64_t ago = ((int64_t)time(nullptr) - a->lastHeard) / 60;
+        snprintf(b, sizeof(b), "%s · %s · %.1f km %s%s · %d dk önce%s%s", a->call, aprsSymbolName(a->symTable, a->symCode),
+                 (double)a->km, spCompass8(a->brg), sp, (int)(ago < 0 ? 0 : ago), a->comment[0] ? "\n" : "", a->comment);
+        lv_label_set_text(amCard, b);
+        lv_obj_set_width(amCard, amWidth() - 16);
+        lv_obj_update_layout(amCard);
+        lv_obj_set_pos(amCard, AM_X + 8, AM_Y + AM_H - 24 - lv_obj_get_height(amCard));
+    }
+    showObj(amCard, on);
+}
+
+static void amTap(const lv_point_t &pt) {
+    lv_area_t o;
+    lv_obj_get_coords(amBox, &o);
+    const int x = pt.x - o.x1 - s_amHoldX, y = pt.y - o.y1 - s_amHoldY;      // tuval kaymış olabilir
+    const AmHit &h = s_amWork->hit[s_amFront];
+    int best = 26 * 26, bi = -1;                            // parmak payı
+    for (int i = 0; i < h.n; i++) {
+        const int dx = h.ax[i] - x, dy = h.ay[i] - y, d = dx * dx + dy * dy;
+        if (d < best) { best = d; bi = i; }
+    }
+    const char *c = bi >= 0 ? h.call[bi] : "";
+    if (!strcmp(c, s_amSel)) c = "";                        // aynı istasyona ikinci dokunuş kapatır
+    strlcpy(s_amSel, c, sizeof(s_amSel));
+    amCardUpdate();
+    s_amNow = true;                                         // seçim halkası için yeni kare
+}
+
 // Parmakla sürükleme: basılıyken tuval kutu içinde kayar (anında görsel geri
 // bildirim), bırakınca görünüm kaydırılır ve harita yeniden çizilir.
 static void onAmDrag(lv_event_t *e) {
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_PRESSED) { s_amDragX = s_amDragY = 0; return; }
+    if (code == LV_EVENT_PRESSED) { s_amDragX = s_amDragY = s_amMoved = 0; s_amDown = true; return; }
     if (code == LV_EVENT_PRESSING) {
-        if (s_amZoom.z <= 1.0f) return;                    // ×1'de kaydırma yok
         lv_point_t v;
         lv_indev_get_vect(lv_indev_get_act(), &v);
         if (!v.x && !v.y) return;
+        s_amMoved += LV_ABS(v.x) + LV_ABS(v.y);
+        if (s_amZoom.z <= 1.0f) return;                    // ×1'de kaydırma yok
         s_amDragX += v.x;
         s_amDragY += v.y;
-        if (amCanvas) lv_obj_set_pos(amCanvas, (lv_coord_t)s_amDragX, (lv_coord_t)s_amDragY);
+        if (s_amMoved >= AM_TAP_PX) amMoveCanvas();
         return;
     }
     if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        s_amDown = false;
+        if (s_amMoved < AM_TAP_PX) {
+            s_amDragX = s_amDragY = 0;
+            lv_point_t p;
+            lv_indev_get_point(lv_indev_get_act(), &p);
+            if (code == LV_EVENT_RELEASED && s_amWork) amTap(p);
+            return;
+        }
         if (!s_amDragX && !s_amDragY) return;
         float R = (float)settingsGet().aprsRad;
         amZoomPanBy(s_amZoom, (float)s_amDragX, (float)s_amDragY, amBaseS0(R), R);
+        s_amHoldX += s_amDragX;                            // yeni kare gelene kadar orada kalsın
+        s_amHoldY += s_amDragY;
         s_amDragX = s_amDragY = 0;
         amZoomChanged();
     }
+}
+
+static void onAmWide(lv_event_t *) {
+    s_amWide = !s_amWide;
+    s_amZoomChgMs = lv_tick_get();                         // kayıt amZoomSaveTick'te
+    s_amStage = AMS_IDLE;
+    s_amNow = true;
+    amShowMode();
 }
 
 static void amBuild(lv_obj_t *tab) {
@@ -1976,7 +2072,7 @@ static void amBuild(lv_obj_t *tab) {
     lv_obj_remove_style_all(amBox);
     lv_obj_set_pos(amBox, AM_X, AM_Y);
     lv_obj_set_size(amBox, AM_W, AM_H);
-    lv_obj_set_style_bg_color(amBox, lv_color_hex(0x161C24), 0);
+    lv_obj_set_style_bg_color(amBox, lv_color_hex(AM_BOX_TOP), 0);
     lv_obj_set_style_bg_opa(amBox, LV_OPA_COVER, 0);
     lv_obj_clear_flag(amBox, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(amBox, LV_OBJ_FLAG_HIDDEN);
@@ -1994,6 +2090,16 @@ static void amBuild(lv_obj_t *tab) {
     lv_obj_set_pos(amZoomLbl, AM_X + 58, AM_Y + 14);
     amZoomCtl[3] = amZoomLbl;
     lv_obj_add_flag(amZoomLbl, LV_OBJ_FLAG_HIDDEN);
+    amWideBtn = mkBtn(tab, 656, -4, 120, 28, "", onAmWide, lv_color_hex(0x37474F));
+    amWideLbl = lv_obj_get_child(amWideBtn, 0);
+    lv_obj_set_style_text_font(amWideLbl, &font_tr_16, 0);
+    lv_obj_add_flag(amWideBtn, LV_OBJ_FLAG_HIDDEN);
+    amCard = mkLabel(tab, &font_tr_16, COL_TEXT, "");
+    lv_obj_set_style_bg_color(amCard, lv_color_hex(0x10151B), 0);
+    lv_obj_set_style_bg_opa(amCard, LV_OPA_90, 0);
+    lv_obj_set_style_radius(amCard, 6, 0);
+    lv_obj_set_style_pad_all(amCard, 6, 0);
+    lv_obj_add_flag(amCard, LV_OBJ_FLAG_HIDDEN);
     amPanel = mkPanel(tab, 448, AM_Y, 328, AM_H);
     lv_obj_set_style_pad_all(amPanel, 8, 0);
     amLegend = mkLabel(amPanel, &font_tr_16, COL_TEXT, "");
@@ -2007,30 +2113,41 @@ static void amBuild(lv_obj_t *tab) {
     lv_obj_add_flag(amPanel, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Tampon + tuval: ilk harita görünümünde (PSRAM yoksa harita yok, liste çalışır)
+static void amPump(lv_timer_t *);
+
+// Tamponlar + tuval: ilk harita görünümünde (PSRAM yoksa harita yok, liste çalışır)
 static bool amEnsureCanvas() {
     if (amCanvas) return true;
     if (s_amAllocFail) return false;
-    s_amBuf = (uint16_t *)heap_caps_malloc((size_t)AM_W * AM_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const size_t n = (size_t)AM_WIDE * AM_H;
+    bool ok = true;
+    for (int i = 0; i < 3; i++) ok = (s_amBuf[i] = (uint16_t *)heap_caps_malloc(n * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) && ok;
+    s_amBits = (uint8_t *)heap_caps_malloc(vmBitsSize(AM_WIDE, AM_H), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_amWork = (AmWork *)heap_caps_calloc(1, sizeof(AmWork), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_amBuf || !s_amWork) {
-        heap_caps_free(s_amBuf); s_amBuf = nullptr;
+    if (!ok || !s_amBits || !s_amWork) {
+        for (int i = 0; i < 3; i++) { heap_caps_free(s_amBuf[i]); s_amBuf[i] = nullptr; }
+        heap_caps_free(s_amBits); s_amBits = nullptr;
         heap_caps_free(s_amWork); s_amWork = nullptr;
         s_amAllocFail = true;
         Serial.println("[UI] HATA: APRS haritasi icin PSRAM ayrilamadi");
         return false;
     }
-    const uint16_t bg = AMC_OUT;
-    for (size_t i = 0; i < (size_t)AM_W * AM_H; i++) s_amBuf[i] = bg;
+    const bool mapOk = vmOpen(s_amMap, harita_bin_start, (uint32_t)(harita_bin_end - harita_bin_start));
+    s_amF16 = {amGlyph, (void *)&font_tr_16, (int16_t)font_tr_16.line_height};
+    s_amF14 = {amGlyph, (void *)&font_tr_14, (int16_t)font_tr_14.line_height};
+    s_amWide = s_amWideSaved = amWideLoadNvs();
+    for (size_t i = 0; i < n; i++) s_amBuf[s_amFront][i] = c565(AM_BOX_TOP);
     amCanvas = lv_canvas_create(amBox);
-    lv_canvas_set_buffer(amCanvas, s_amBuf, AM_W, AM_H, LV_IMG_CF_TRUE_COLOR);
+    lv_canvas_set_buffer(amCanvas, s_amBuf[s_amFront], amWidth(), AM_H, LV_IMG_CF_TRUE_COLOR);
     lv_obj_set_pos(amCanvas, 0, 0);
     // Madde 34: parmakla sürükleme. Sekme/üst nesneye kaydırma zinciri ve jest
     // aktarımı kapalı; parmak tuvalden çıksa da sürükleme sürer (PRESS_LOCK).
     lv_obj_add_flag(amCanvas, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
     lv_obj_clear_flag(amCanvas, LV_OBJ_FLAG_SCROLL_CHAIN | LV_OBJ_FLAG_GESTURE_BUBBLE | LV_OBJ_FLAG_CLICK_FOCUSABLE);
     lv_obj_add_event_cb(amCanvas, onAmDrag, LV_EVENT_ALL, nullptr);
-    Serial.printf("[UI] APRS haritasi: tuval %dx%d, %u B PSRAM\n", AM_W, AM_H, (unsigned)(AM_W * AM_H * 2 + sizeof(AmWork)));
+    s_amTimer = lv_timer_create(amPump, AM_TIMER_MS, nullptr);
+    Serial.printf("[UI] APRS haritasi: %u B PSRAM, harita verisi %s (%u B)\n", (unsigned)(n * 6 + vmBitsSize(AM_WIDE, AM_H) + sizeof(AmWork)),
+                  mapOk ? "tamam" : "BOZUK", (unsigned)(harita_bin_end - harita_bin_start));
     return true;
 }
 
@@ -2050,25 +2167,19 @@ static void amShowMode() {
     showObj(aprsList, !map && !msg);
     showObj(aprsSortBtn, !map && !msg);
     for (int c = 0; c < APRS_COLS; c++) showObj(aprsHead[c], !map && !msg);
-    showObj(amPanel, map);
     if (map) {
         if (!amEnsureCanvas()) lv_label_set_text(amLegend, "APRS haritası: PSRAM ayrılamadı");
         s_amForce = true;
+        lv_obj_set_width(amBox, amWidth());
+        lv_label_set_text(amWideLbl, s_amWide ? "Panelli" : "Geniş");
     }
+    showObj(amPanel, map && (!s_amWide || !amCanvas));
+    showObj(amWideBtn, map && amCanvas);
     showObj(amBox, map && amCanvas);
     for (int i = 0; i < 4; i++) showObj(amZoomCtl[i], map && amCanvas);
     if (map) amZoomUi();
+    if (s_amWork) amCardUpdate();
 }
-
-static void amPutText(int x, int y, lv_color_t col, const char *txt) {
-    lv_draw_label_dsc_t d;
-    lv_draw_label_dsc_init(&d);
-    d.font = &font_tr_16;
-    d.color = col;
-    lv_canvas_draw_text(amCanvas, x, y, AM_W, &d, txt);
-}
-
-static lv_color_t c565ToLv(uint16_t c) { lv_color_t l; l.full = c; return l; }
 
 // Madde 34: yarıçap değişince (ya da ilk açılışta NVS'ten okununca geçersizse) ×1
 static void amZoomSync(float R) {
@@ -2109,8 +2220,12 @@ static void amZoomChanged() {
 
 // Her uiTick'te (sekme açık olmasa da): gecikmeli NVS kaydı, yalnız LVGL görevinde
 static void amZoomSaveTick() {
-    if (!s_amZoomDirty) return;
     uint32_t now = lv_tick_get();
+    if (amCanvas && s_amWide != s_amWideSaved && now - s_amZoomChgMs >= AMZ_SAVE_IDLE_MS) {
+        amWideSaveNvs(s_amWide);
+        s_amWideSaved = s_amWide;
+    }
+    if (!s_amZoomDirty) return;
     if (!amZoomSaveDue(now, s_amZoomChgMs, s_amZoomSaveMs, s_amZoomDirty, s_amZoomSavedEver)) return;
     float b[4];
     amZoomToBlob(s_amZoom, s_amZoomR, b);
@@ -2122,55 +2237,92 @@ static void amZoomSaveTick() {
     Serial.printf("[UI] APRS harita gorunumu kaydedildi (x%.2f)\n", (double)s_amZoom.z);
 }
 
+// Yeni kareyi başlat: altlık aynı görünüm için hazırsa yalnız üstü çizilir
 static void amPrepare() {
     Settings s = settingsGet();
     amZoomSync((float)s.aprsRad);
     amZoomUi();
     amViewInit(s_amView, AM_W, AM_H, AM_MARGIN, (float)s.aprsRad);
     amViewApplyZoom(s_amView, s_amZoom);
-    if (amCanvas) lv_obj_set_pos(amCanvas, 0, 0);   // sürükleme kayması geri alınır
+    s_amView.w = amWidth();
     amProjInit(s_amProj, s_myLat, s_myLon);
-    s_amSurf.px = s_amBuf;
-    s_amSurf.w = AM_W;
-    s_amSurf.h = AM_H;
-    s_amSurf.ccx = s_amView.cx;
-    s_amSurf.ccy = s_amView.cy;
-    s_amSurf.cr = s_amView.ringPx;
-    s_amCover = amCoverage(amCoast, s_myLat, s_myLon, (float)s.aprsRad);
-    amCullBox(amCoast, s_myLat, s_myLon, (float)s.aprsRad, s_amCull);
-    amCoastCursorInit(s_amWork->cur);
+    s_amSurf = {s_amBuf[0], s_amView.w, AM_H, s_amView.cx, s_amView.cy, s_amView.ringPx};
+    s_amT0 = lv_tick_get();
+    s_amBusy = s_amMaxSlice = 0;
+    const AmView &v = s_amView;
+    if (s_amBase.ok && s_amBase.lat == s_myLat && s_amBase.lon == s_myLon && s_amBase.ppk == v.pxPerKm &&
+        s_amBase.cx == v.cx && s_amBase.cy == v.cy && s_amBase.w == v.w) {
+        s_amRow = 0;
+        s_amStage = AMS_COPY;
+        return;
+    }
+    s_amBase = {s_myLat, s_myLon, v.pxPerKm, v.cx, v.cy, v.w, false};
+    const VmStyle st = {c565(AM_BOX_TOP), c565(0x26302F), c565(0x57808F), c565(0x456878), c565(0x5A6660),
+                        c565(0xA796B5), c565(0x4D5B5C), c565(0x7D7355), c565(0xC39A55), c565(0x171D1F)};
+    vmBegin(s_amWork->draw, s_amMap, s_amView, s_amProj, st, s_amBits);
+    // Yakınlık değiştiyse eski kare hemen ölçeklenip gösterilir, yenisi arkadan gelir
+    const bool pv = s_amShown.ok && s_amShown.lat == s_myLat && s_amShown.lon == s_myLon && s_amShown.w == v.w &&
+                    s_amShown.ppk != v.pxPerKm;
     s_amRow = 0;
+    s_amStage = pv ? AMS_PREVIEW : AMS_BASE;
 }
 
-// Halkalar, merkez, istasyonlar, etiketler ve sağ panel (tek dilim)
-static void amOverlay() {
+// Yaş soluklaşması; dolu zeminde okunur kalsın diye alt sınır yükseltilir
+static uint8_t amFade(int64_t age, uint32_t maxAge) { return (uint8_t)(120 + amAgeFade(age, maxAge) * 135 / 255); }
+
+// Gösterilen kareyi yeni görünüme ölçekle (en yakın piksel), 16 satır. Bitince true.
+static bool amPreviewStep() {
+    const AmView &v = s_amView;
+    const uint16_t *src = s_amBuf[s_amFront];
+    const uint16_t bg = c565(AM_BOX_TOP);
+    const float k = s_amShown.ppk / v.pxPerKm;
+    const int32_t dx = (int32_t)(k * 65536.0f);
+    for (int e = s_amRow + 16; s_amRow < e && s_amRow < AM_H; s_amRow++) {
+        uint16_t *q = s_amBuf[3 - s_amFront] + (size_t)s_amRow * v.w;
+        const int sy = (int)lroundf(s_amShown.cy + (s_amRow - v.cy) * k);
+        int64_t sx = (int64_t)((s_amShown.cx - v.cx * k) * 65536.0f) + 32768;
+        for (int x = 0; x < v.w; x++, sx += dx) {
+            const int32_t xx = (int32_t)(sx >> 16);
+            q[x] = sy >= 0 && sy < AM_H && xx >= 0 && xx < v.w ? src[(size_t)sy * v.w + xx] : bg;
+        }
+    }
+    return s_amRow >= AM_H;
+}
+
+// Hazır kareyi göster (kaydırma kayması sıfırlanır)
+static void amFlip() {
+    s_amFront = 3 - s_amFront;
+    s_amShown = {s_amProj.lat0, s_amProj.lon0, s_amView.pxPerKm, s_amView.cx, s_amView.cy, s_amView.w, true};
+    lv_canvas_set_buffer(amCanvas, s_amBuf[s_amFront], s_amView.w, AM_H, LV_IMG_CF_TRUE_COLOR);
+    s_amHoldX = s_amHoldY = 0;
+    amMoveCanvas();
+    lv_obj_invalidate(amCanvas);
+}
+
+// Halkalar, merkez ve istasyon noktaları (çağrılar ve panel sonraki adımlarda)
+static void amStations() {
     Settings s = settingsGet();
     AmWork &w = *s_amWork;
     const AmView &v = s_amView;
+    AmHit &h = w.hit[3 - s_amFront];
+    VmBoxes &occ = w.occ;
     char b[24];
-    // Mesafe halkaları + etiketleri (kuzeydoğu yönünde)
+    occ.n = 0;
+    vmAddBox(occ, 0, 0, 226, 50);                          // yakınlık düğmeleri
+    const int aw = vmTextWidth(s_amF14, AM_ATTR) + 6;
+    vmAddBox(occ, v.w - aw, AM_H - 19, aw, 19);
+    vmAddBox(occ, v.cx - 11, v.cy - 11, 23, 23);
+    // Mesafe halkaları
     float rings[AM_MAX_RINGS];
     int nr = amRings(v.radiusKm, rings, AM_MAX_RINGS);
-    for (int i = 0; i < nr; i++) {
-        int rp = (int)lroundf(rings[i] * v.pxPerKm);
-        amCircle(s_amSurf, v.cx, v.cy, rp, i == nr - 1 ? AMC_RINGO : AMC_RING);
-    }
+    for (int i = 0; i < nr; i++) vmCircle(s_amSurf, (float)v.cx, (float)v.cy, rings[i] * v.pxPerKm, AMC_RING, i == nr - 1 ? 120 : 80);
     int alPx = amAlarmRingPx(v, (float)s.aprsAl);
-    if (alPx > 0) {
-        amCircle(s_amSurf, v.cx, v.cy, alPx, AMC_ALARM);
-        amCircle(s_amSurf, v.cx, v.cy, alPx + 1, AMC_ALARM);
-    }
-    // Merkez artı işareti (2 px kalın)
-    for (int k = 0; k < 2; k++) {
-        amLine(s_amSurf, v.cx - 9, v.cy + k, v.cx + 9, v.cy + k, AMC_CROSS, false);
-        amLine(s_amSurf, v.cx + k, v.cy - 9, v.cx + k, v.cy + 9, AMC_CROSS, false);
-    }
+    if (alPx > 0) for (int k = 0; k < 2; k++) vmCircle(s_amSurf, (float)v.cx, (float)v.cy, (float)(alPx + k), AMC_ALARM, 200);
     // İstasyonlar (en yakın önce: etiket önceliği)
     bool haveView = s_aprsView && aprsCopyView(s_aprsView);
     int n = 0, outside = 0;
     const int64_t now = (int64_t)time(nullptr);
     const uint32_t maxAge = (uint32_t)s.aprsAge * 60u;
-    const int16_t lineH = (int16_t)lv_font_get_line_height(&font_tr_16);
     int nAll = haveView ? aprsSorted(s_aprsView->tab, w.idx, APRS_MAX_ST, true) : 0;
     for (int k = 0; k < nAll; k++) {
         const AprsStation &a = s_aprsView->tab.st[w.idx[k]];
@@ -2178,50 +2330,93 @@ static void amOverlay() {
         amProjectKm(s_amProj, a.lat, a.lon, x, y);
         int32_t px, py;
         amKmToPx(v, x, y, px, py);
-        int32_t ex = px - v.cx, ey = py - v.cy;
-        const int64_t rr = (int64_t)(v.ringPx + 4) * (v.ringPx + 4);
-        if (!amInCanvas(v, px, py) || (int64_t)ex * ex + (int64_t)ey * ey > rr) { outside++; continue; }
-        uint32_t base = a.inside ? 0xFFC107 : a.moving ? 0x4FC3F7 : 0xE6EDF3;
-        uint16_t col = amBlend565(c565(base), AMC_IN, amAgeFade(now - a.lastHeard, maxAge));
-        if (amHasArrow(a.course, a.speedKmh, a.moving)) {
-            int o[6];
-            amArrow(px, py, a.course, 16, o);
-            amLine(s_amSurf, px, py, o[0], o[1], col, false);
-            amLine(s_amSurf, o[0], o[1], o[2], o[3], col, false);
-            amLine(s_amSurf, o[0], o[1], o[4], o[5], col, false);
-        }
+        if (!amInCanvas(v, px, py)) { outside++; continue; }
         w.idx[n] = w.idx[k];
-        w.ax[n] = (int16_t)px;
-        w.ay[n] = (int16_t)py;
-        w.col[n] = col;
-        lv_point_t sz;
-        lv_txt_get_size(&sz, a.call, &font_tr_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        w.lw[n] = (int16_t)(sz.x + 2);
-        w.lh[n] = lineH;
+        strlcpy(h.call[n], a.call, sizeof(h.call[n]));
+        h.ax[n] = (int16_t)px;
+        h.heard[n] = a.lastHeard;
+        h.km[n] = a.km;
+        h.brg[n] = a.brg;
+        h.ay[n] = (int16_t)py;
+        vmAddBox(occ, px - 7, py - 7, 15, 15);
         n++;
     }
-    for (int i = 0; i < n; i++) {           // noktalar okların üstünde
-        amDisc(s_amSurf, w.ax[i], w.ay[i], AM_DOT_R, w.col[i]);
-        if (s_aprsView->tab.st[w.idx[i]].inside) amCircle(s_amSurf, w.ax[i], w.ay[i], AM_DOT_R + 2, w.col[i]);
+    h.n = n;
+    for (int i = n - 1; i >= 0; i--) {                     // yakındaki üstte kalsın
+        const AprsStation &a = s_aprsView->tab.st[w.idx[i]];
+        const float px = h.ax[i], py = h.ay[i];
+        const uint16_t col = amBlend565(c565(vmSymbolColor(a.symTable, a.symCode, a.moving)), AMC_HALO, amFade(now - a.lastHeard, maxAge));
+        if (amHasArrow(a.course, a.speedKmh, a.moving)) {
+            int o[6];
+            amArrow(h.ax[i], h.ay[i], a.course, 18, o);
+            vmLine(s_amSurf, px, py, o[0], o[1], 2.2f, col);
+            vmLine(s_amSurf, o[0], o[1], o[2], o[3], 2.2f, col);
+            vmLine(s_amSurf, o[0], o[1], o[4], o[5], 2.2f, col);
+        }
+        const bool sel = !strcmp(a.call, s_amSel);
+        vmDisc(s_amSurf, px, py, sel ? 8.0f : 6.3f, sel ? c565(0xFFFFFF) : AMC_HALO);
+        if (sel) vmDisc(s_amSurf, px, py, 6.0f, AMC_HALO);
+        vmDisc(s_amSurf, px, py, 4.6f, col);
+        if (a.inside) vmCircle(s_amSurf, px, py, 8.5f, AMC_ALARM, 255);
     }
-    // Halka etiketleri (istasyon etiketlerinden önce: onlar üstte kalır)
-    for (int i = 0; i < nr; i++) {
-        int rp = (int)lroundf(rings[i] * v.pxPerKm);
-        if (rp < 18) continue;
-        int lx = v.cx + (int)(rp * 0.7071f) + 2, ly = v.cy - (int)(rp * 0.7071f) - lineH;
-        if (lx < -40 || lx >= AM_W || ly < -lineH || ly >= AM_H) continue;     // yakınlaştırınca tuval dışı
-        amFmtKm(rings[i], b, sizeof(b));
-        amPutText(v.cx + (int)(rp * 0.7071f) + 2, v.cy - (int)(rp * 0.7071f) - lineH, COL_DIM, b);
-    }
-    if (v.cy - v.ringPx + 1 >= 0 && v.cx + 4 < AM_W && v.cx + 4 >= 0) amPutText(v.cx + 4, v.cy - v.ringPx + 1, COL_DIM, "K");
-    int placed = amPlaceLabels(w.ax, w.ay, w.lw, w.lh, n, AM_W, AM_H, AM_DOT_R, w.box, w.placed);
-    for (int i = 0; i < n; i++) {
-        if (!w.placed[i]) continue;
-        amFillRect(s_amSurf, w.box[i].x, w.box[i].y, w.box[i].w, w.box[i].h, AMC_IN);
-        amPutText(w.box[i].x + 1, w.box[i].y, c565ToLv(w.col[i]), s_aprsView->tab.st[w.idx[i]].call);
-    }
-    lv_obj_invalidate(amCanvas);
+    // Merkez artı işareti
+    vmLine(s_amSurf, v.cx - 9, v.cy, v.cx + 9, v.cy, 2.2f, AMC_CROSS);
+    vmLine(s_amSurf, v.cx, v.cy - 9, v.cx, v.cy + 9, 2.2f, AMC_CROSS);
+    s_amNear = s_amPlaced = 0;
+    s_amOutside = outside;
+}
 
+// En çok 4 çağrı işareti; hepsi bitince true
+static bool amLabelStep() {
+    Settings s = settingsGet();
+    AmHit &h = s_amWork->hit[3 - s_amFront];
+    const int64_t now = (int64_t)time(nullptr);
+    const uint32_t maxAge = (uint32_t)s.aprsAge * 60u;
+    const AmView &v = s_amView;
+    for (int e = s_amNear + 4; s_amNear < e && s_amNear < h.n; s_amNear++) {
+        const int i = s_amNear;
+        AmBox bx;
+        if (!vmPlace(s_amWork->occ, h.ax[i], h.ay[i], 9, vmTextWidth(s_amF16, h.call[i]) + 2, s_amF16.lineH, v.w, AM_H, bx)) continue;
+        vmText(s_amSurf, s_amF16, bx.x + 1, bx.y, h.call[i],
+               amBlend565(c565(0xFFFFFF), AMC_HALO, amFade(now - h.heard[i], maxAge)), true, AMC_HALO);
+        s_amPlaced++;
+    }
+    return s_amNear >= h.n;
+}
+
+// Halka uzaklıkları, atıf, uyarı ve sağ panel
+static void amFrame() {
+    Settings s = settingsGet();
+    AmWork &w = *s_amWork;
+    const AmView &v = s_amView;
+    VmBoxes &occ = w.occ;
+    AmHit &h = w.hit[3 - s_amFront];
+    const int n = h.n, outside = s_amOutside, aw = vmTextWidth(s_amF14, AM_ATTR) + 6;
+    char b[24];
+    float rings[AM_MAX_RINGS];
+    int nr = amRings(v.radiusKm, rings, AM_MAX_RINGS);
+    const int alPx = amAlarmRingPx(v, (float)s.aprsAl);
+    // Halka uzaklıkları: halkanın tepesinde, sığmazsa altında
+    for (int i = 0; i < nr; i++) {
+        const int rp = (int)lroundf(rings[i] * v.pxPerKm);
+        amFmtKm(rings[i], b, sizeof(b));
+        const int tw = vmTextWidth(s_amF14, b) + 4;
+        for (int k = 0; k < 2; k++) {
+            int y = (k ? v.cy + rp : v.cy - rp) - s_amF14.lineH / 2;
+            if (!k && y < 1 && y > -12) y = 1;             // dış halka tuvalin kenarında
+            AmBox bx = {(int16_t)(v.cx - tw / 2), (int16_t)LV_CLAMP(-2000, y, 2000), (int16_t)tw, s_amF14.lineH};
+            if (rp < 18 || !vmFree(occ, bx, v.w, AM_H)) continue;
+            vmAddBox(occ, bx.x, bx.y, bx.w, bx.h);
+            vmText(s_amSurf, s_amF14, bx.x + 2, bx.y, b, c565(0x9DB4C0), true, AMC_HALO);
+            break;
+        }
+    }
+    vmText(s_amSurf, s_amF14, v.w - aw + 3, AM_H - 18, AM_ATTR, c565(0xB6C2CA), true, AMC_HALO);
+
+    const bool cov = s_amMap.d && vmCovers(s_amMap, s_myLat, s_myLon);
+    const char *bad = !s_amMap.d ? "Harita verisi okunamadı" : !cov ? "Bu bölge için harita verisi yok" : nullptr;
+    if (bad) vmText(s_amSurf, s_amF16, 236, 16, bad, AMC_ALARM, true, AMC_HALO);
+    if (s_amWide) return;
     // Sağ panel
     char rl[48] = "";
     size_t k = 0;
@@ -2234,69 +2429,106 @@ static void amOverlay() {
     }
     char al[32];
     if (!s.aprsAl) strlcpy(al, "kapalı", sizeof(al));
-    else if (alPx < 0) snprintf(al, sizeof(al), "%u km (harita dışı)", (unsigned)s.aprsAl);
+    else if (alPx < 0) snprintf(al, sizeof(al), "%u km (halka dışı)", (unsigned)s.aprsAl);
     else snprintf(al, sizeof(al), "%u km", (unsigned)s.aprsAl);
-    struct tm u;
-    gmtime_r(&s_amDrawnAt, &u);
     int L = snprintf(w.legend, sizeof(w.legend),
-        "Merkez: %s (artı)\nHalkalar: %s km\nDış halka = APRS filtresi\n#C99A06 Sarı halka:# alarm %s\n"
-        "#4FC3F7 Mavi:# hareketli  Beyaz: sabit\nSoluk: eski paket  Ok: rota\n%s%d istasyon",
+        "Merkez: %s (kırmızı artı)\nHalkalar: %s km\n#FFC107 Sarı halka:# alarm %s\n"
+        "#FFB74D Araç#  #4FC3F7 iGate/digi#  #BA9BF0 röle#\n#81C784 Meteo#  Beyaz: ev ve diğer\n%s%d istasyon",
         s.locator, rl, al, s.aprsOn ? "" : "APRS-IS kapalı · ", n);
-    if (outside && L > 0 && L < (int)sizeof(w.legend)) L += snprintf(w.legend + L, sizeof(w.legend) - L, " (+%d halka dışı)", outside);
-    for (int i = 0; i < n && i < 4 && L > 0 && L < (int)sizeof(w.legend); i++) {
-        const AprsStation &a = s_aprsView->tab.st[w.idx[i]];
-        char call[sizeof(a.call)];
-        copyNoRecolor(call, sizeof(call), a.call);          // APRS nesne adında '#' olabilir
-        L += snprintf(w.legend + L, sizeof(w.legend) - L, "\n  %s  %.1f km %s", call, (double)a.km, spCompass8(a.brg));
+    if (outside && L > 0 && L < (int)sizeof(w.legend)) L += snprintf(w.legend + L, sizeof(w.legend) - L, " (+%d görünüm dışı)", outside);
+    for (int i = 0; i < n && i < 5 && L > 0 && L < (int)sizeof(w.legend); i++) {
+        char call[APRS_CALL_MAX];
+        copyNoRecolor(call, sizeof(call), h.call[i]);       // APRS nesne adında '#' olabilir
+        L += snprintf(w.legend + L, sizeof(w.legend) - L, "\n  %s  %.1f km %s", call, (double)h.km[i], spCompass8(h.brg[i]));
     }
     if (L > 0 && L < (int)sizeof(w.legend))
-        snprintf(w.legend + L, sizeof(w.legend) - L, "\nÇizim %02d:%02d:%02d UTC · %d etiket\nYakınlık x%.1f%s", u.tm_hour, u.tm_min,
-                 u.tm_sec, placed, (double)s_amZoom.z, s_amZoom.z > 1.0f ? " · sürükleyerek kaydır" : " · + ile yakınlaş");
+        snprintf(w.legend + L, sizeof(w.legend) - L, "\n%d etiket · noktaya dokun: ayrıntı", s_amPlaced);
     lv_label_set_text(amLegend, w.legend);
-    lv_label_set_text(amWarn, s_amCover == AM_COVER_NONE    ? "Bu bölge için kıyı verisi yok"
-                              : s_amCover == AM_COVER_PARTIAL ? "Kıyı verisi kısmi: harita veri bölgesinin dışına taşıyor"
-                                                              : "Kıyı: Natural Earth 1:10m");
-    lv_obj_set_style_text_color(amWarn, s_amCover == AM_COVER_FULL ? COL_DIM : COL_FAIR, 0);
+    const bool det = s_myLat > 34.8 && s_myLat < 43.8 && s_myLon > 23.8 && s_myLon < 45.8;      // gen_map.py DET
+    lv_label_set_text(amWarn, bad ? bad : !det ? "Yol ve yer adları yalnız Türkiye ve çevresinde var"
+                                     : "Kara: Natural Earth · Yol, göl, yer: OpenStreetMap");
+    lv_obj_set_style_text_color(amWarn, cov && det ? COL_DIM : COL_FAIR, 0);
 }
 
-// uiTick'ten (250 ms): bir dilim
-static void amTick() {
-    if (!s_aprsMapMode || s_aprsMsgMode || !amCanvas || !s_amWork) return;
-    if (lv_scr_act() != s_main || s_scrOffGm || lv_tabview_get_tab_act(s_tabview) != TAB_APRS) return;
-    if (g_settingsVersion != s_amSetSeen) { s_amSetSeen = g_settingsVersion; s_amForce = true; }
+static bool amActive() {
+    return s_aprsMapMode && !s_aprsMsgMode && amCanvas && s_amWork && lv_scr_act() == s_main && !s_scrOffGm &&
+           lv_tabview_get_tab_act(s_tabview) == TAB_APRS;
+}
+
+// Dilimli çizim (AM_TIMER_MS'de bir, her seferinde en çok ~AM_SLICE_MS)
+static void amPump(lv_timer_t *) {
+    if (!amActive() || lv_tick_elaps(s_amAliveMs) > 1000) return;      // uiTick durduysa (güncelleme) bekle
     if (s_amStage == AMS_IDLE) {
-        uint32_t nowMs = lv_tick_get();
-        bool data = g_aprsVersion != s_amVerSeen;
-        if (!s_amNow && !amRedrawDue(nowMs, s_amLastMs, s_amEver, data, s_amForce)) return;
-        if (s_amDragX || s_amDragY) return;      // parmak hâlâ sürüklüyor
-        s_amNow = false;
+        if (!s_amNow || s_amDown) return;                  // düğme/sürükleme: beklemeden
+        s_amNow = s_amForce = false;
         s_amVerSeen = g_aprsVersion;
-        s_amForce = false;
-        s_amLastMs = nowMs;
-        s_amDrawnAt = time(nullptr);
+        s_amLastMs = lv_tick_get();
         amPrepare();
-        s_amStage = AMS_BG;
     }
-    switch (s_amStage) {
-    case AMS_BG: {
-        int y1 = s_amRow + AM_BG_ROWS;
-        amFillRows(s_amSurf, s_amRow, y1, AMC_IN, AMC_OUT);
-        s_amRow = y1;
-        if (s_amRow >= AM_H) s_amStage = s_amCover == AM_COVER_NONE ? AMS_OVERLAY : AMS_COAST;
-        break;
-    }
-    case AMS_COAST:
-        if (amDrawCoastStep(s_amWork->cur, s_amSurf, s_amView, s_amProj, amCoast, s_amCull, AMC_COAST, AM_COAST_PTS))
-            s_amStage = AMS_OVERLAY;
-        break;
-    case AMS_OVERLAY:
-        amOverlay();
-        s_amEver = true;
-        s_amStage = AMS_IDLE;
-        break;
-    default:
-        s_amStage = AMS_IDLE;
-    }
+    const uint32_t t0 = lv_tick_get();
+    AmWork &w = *s_amWork;
+    do {
+        switch (s_amStage) {
+        case AMS_BASE:
+            if (vmStep(w.draw, s_amSurf, 150)) { s_amBase.ok = true; s_amRow = 0; s_amStage = AMS_COPY; }
+            break;
+        case AMS_PREVIEW:
+            if (!amPreviewStep()) break;
+            w.hit[3 - s_amFront].n = 0;                    // ölçekli karede dokunma kapalı
+            amFlip();
+            s_amStage = AMS_BASE;
+            break;
+        case AMS_COPY: {
+            const int k = AM_H - s_amRow < 32 ? AM_H - s_amRow : 32;
+            s_amSurf.px = s_amBuf[3 - s_amFront];
+            memcpy(s_amSurf.px + (size_t)s_amRow * s_amSurf.w, s_amBuf[0] + (size_t)s_amRow * s_amSurf.w, (size_t)s_amSurf.w * k * 2);
+            s_amRow += k;
+            if (s_amRow >= AM_H) s_amStage = AMS_STATIONS;
+            break;
+        }
+        case AMS_STATIONS:
+            amStations();
+            s_amStage = AMS_LABELS;
+            break;
+        case AMS_LABELS:
+            if (amLabelStep()) s_amStage = AMS_FRAME;
+            break;
+        case AMS_FRAME:
+            amFrame();
+            vmPlacesBegin(w.place, s_amMap, s_amView, s_amProj);
+            s_amStage = AMS_PLACES;
+            break;
+        case AMS_PLACES:
+            if (vmPlacesStep(w.place, s_amMap, s_amSurf, s_amView, s_amProj, s_amF16, s_amF14, w.occ, c565(0xDFE6EA),
+                             c565(0xA9B6BB), AMC_HALO, 2, 400)) s_amStage = AMS_SHOW;
+            break;
+        case AMS_SHOW:
+            amFlip();
+            amCardUpdate();
+            s_amStage = AMS_IDLE;
+            if (!s_amEver || w.draw.points) {
+                Serial.printf("[UI] APRS harita cizimi: %u ms (is %u ms, en uzun dilim %u ms), %u nokta, %d yer\n",
+                              (unsigned)lv_tick_elaps(s_amT0), (unsigned)(s_amBusy + lv_tick_elaps(t0)), (unsigned)s_amMaxSlice,
+                              (unsigned)w.draw.points, w.place.drawn);
+                w.draw.points = 0;
+            }
+            s_amEver = true;
+            break;
+        default: break;
+        }
+    } while (s_amStage != AMS_IDLE && lv_tick_elaps(t0) < AM_SLICE_MS);
+    const uint32_t el = lv_tick_elaps(t0);
+    s_amBusy += el;
+    if (el > s_amMaxSlice) s_amMaxSlice = el;
+}
+
+// uiTick'ten (250 ms): yeni kare gerekiyor mu
+static void amTick() {
+    s_amAliveMs = lv_tick_get();
+    if (!amActive()) return;
+    if (g_settingsVersion != s_amSetSeen) { s_amSetSeen = g_settingsVersion; s_amForce = true; }
+    if (s_amStage != AMS_IDLE || s_amDown) return;
+    if (amRedrawDue(lv_tick_get(), s_amLastMs, s_amEver, g_aprsVersion != s_amVerSeen, s_amForce)) s_amNow = true;
 }
 
 // ---------------------------------------------------------------------

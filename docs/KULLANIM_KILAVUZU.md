@@ -239,7 +239,12 @@ Pano **APRS-IS'i dinler**. Konum ya da mesaj göndermez. Tek istisna: size gelen
 
 Türkiye'de APRS trafiği seyrektir; listede az istasyon görmeniz normaldir. Yarıçapı büyütmek işe yarar.
 
-**Harita görünümü:** "Harita" düğmesiyle istasyonları kuşbakışı görürsünüz. Sol üstteki **+** ve **−** ile yakınlaşıp uzaklaşırsınız (en çok x16), **x1** ilk görünüme döner. Yakınken haritayı parmağınızla sürükleyerek kaydırabilirsiniz; parmağınızı kaldırınca harita yeniden çizilir (bir iki saniye sürer). Seçtiğiniz görünüm pano kapanıp açılınca da hatırlanır; AYARLAR'da filtre yarıçapını değiştirirseniz ilk görünüme döner.
+**Harita görünümü:** "Harita" düğmesiyle istasyonları kara, deniz, göl, otoyol, ana yol, sınır ve yer adlarıyla birlikte koyu temalı bir haritada görürsünüz. Harita panonun içindedir, internet gerekmez; bütün Türkiye'yi ve yakın çevresini kapsar. Yakınlaştıkça daha çok yol, ilçe ve semt adı açılır.
+
+- **Yakınlık:** sol üstteki **+** ve **−** (en çok x16), **x1** ilk görünüme döner. Yakınken haritayı parmağınızla sürükleyebilirsiniz; bıraktığınız yer kapatıp açınca da hatırlanır.
+- **Geniş / Panelli:** sağ üstteki düğme haritayı tam genişliğe açar ya da sağdaki açıklama panelini geri getirir. Konumunuz (kırmızı artı) iki görünümde de aynı yerde durur. Seçiminiz hatırlanır.
+- **Ayrıntı:** bir istasyona dokununca altta çağrısı, türü, uzaklığı, yönü, hızı, ne kadar önce duyulduğu ve yorumu yazar. Aynı istasyona ya da boş bir yere dokununca kapanır.
+- **Renkler:** turuncu araç ve hareketli, mavi iGate/digi, mor röle, yeşil meteo, beyaz ev ve diğerleri. Sarı halkalı istasyon alarm mesafesindedir; soluk olan uzun süredir duyulmamıştır.
 
 ### APRS mesajları
 
@@ -424,5 +429,6 @@ Pano şu ücretsiz kaynakları kullanır. Hepsine teşekkürler:
 - **APRS-IS (aprs2.net)** — APRS verisi
 - **DX cluster** — varsayılan sunucu dxc.ve7cc.net
 - **Natural Earth** — dünya haritası (kamu malı)
+- **OpenStreetMap** — APRS haritasının yolları, gölleri ve yer adları (© OpenStreetMap contributors, ODbL)
 
 73, iyi yayınlar! — TA1KE

@@ -56,6 +56,7 @@ function Conv($size, $withSyms, $range, $bold = $false) {
     [IO.File]::WriteAllText($f, $txt, (New-Object Text.UTF8Encoding($false)))
 }
 
+Conv 14 $false "$latin,0xA9"      # harita yer adlari (madde 47); 0xA9 = telif isareti
 Conv 16 $true  $latin
 Conv 20 $true  $latin
 Conv 24 $false $latin
