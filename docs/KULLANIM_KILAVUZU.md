@@ -129,7 +129,7 @@ Dünya haritasında şu an gündüz olan yerler aydınlık, gece olan yerler kar
 - **Kırmızı nokta** sizin konumunuz.
 - **Sarı nokta** güneşin tam tepede olduğu yer.
 
-Sizin konumunuz ve uzaktaki bir ülke aynı anda amber kuşaktaysa, aranızda alçak bantlarda bağlantı şansı artar. Harita varsayılan olarak 5 dakikada bir güncellenir (AYARLAR'dan 1–30 dk).
+Sizin konumunuz ve uzaktaki bir ülke aynı anda amber kuşaktaysa, aranızda alçak bantlarda bağlantı şansı artar. Harita varsayılan olarak 5 dakikada bir güncellenir (AYARLAR → Yayılım ve uydu'dan 1–30 dk).
 
 ---
 
@@ -210,7 +210,7 @@ Amatör uydular, yerden gönderilen sinyali alıp başka bir frekansta geri yay�
 
 - Şu an süren geçiş yeşil **ŞİMDİ** ile gösterilir.
 - Bir satıra dokununca o uydunun **hatırlatması** açılır/kapanır. Hatırlatma, geçişten birkaç dakika önce üst şeritte bildirim gösterir.
-- Varsayılan olarak yalnız 20° ve üstüne çıkan geçişler listelenir (AYARLAR'dan değişir).
+- Varsayılan olarak yalnız 20° ve üstüne çıkan geçişler listelenir (AYARLAR → Yayılım ve uydu'dan değişir).
 
 ### Uydu grupları
 - **Hava:** Meteor-M2 uyduları 137 MHz'te LRPT yayını yapar. Bu yayından görüntü almak için RTL-SDR alıcı, uygun anten (QFH ya da V-dipol) ve bilgisayarda SatDump gibi bir program gerekir; pano yalnız geçiş saatini gösterir.
@@ -232,7 +232,7 @@ Amatör uydular, yerden gönderilen sinyali alıp başka bir frekansta geri yay�
 
 Pano **APRS-IS'i dinler**. Konum ya da mesaj göndermez. Tek istisna: size gelen numaralı bir mesaja "aldım" demek için kısa bir **alındı onayı (ack)** gönderebilir; bunun için passcode girmeniz gerekir (aşağıda).
 
-- **Varsayılan kapalıdır.** AYARLAR → APRS-IS bölümünden açın.
+- **Varsayılan kapalıdır.** AYARLAR → APRS bölümünden açın.
 - Tablo, belirlediğiniz yarıçap (varsayılan 50 km) içindeki istasyonları gösterir: çağrı, tür (araç, ev, röle…), mesafe, yön, hız, son duyulma.
 - **Yaklaşma alarmı:** Bir istasyon alarm yarıçapına (varsayılan 10 km) girince bildirim gelir. Örneğin yakınınızdan geçen bir telsizci arkadaşınızı fark etmek için. Ev ve röle gibi sabit istasyonlar sürekli alarm vermesin diye ilk görüldüklerinde alarm vermezler.
 - Web panelinden bir **izleme listesi** verebilirsiniz; o zaman yalnız listedeki çağrılar için alarm gelir.
@@ -252,7 +252,7 @@ Başka bir telsizci size (çağrı işaretinize, herhangi bir SSID ile: TA1KE, T
 
 **Alındı onayı (ack) ve passcode:** Mesajı gönderen cihaz, "aldım" yanıtı gelene kadar mesajı birkaç kez tekrarlar. Panonun bu yanıtı gönderebilmesi için APRS-IS'e **passcode** ile girmesi gerekir. Passcode, çağrı işaretinize özel 5 haneye kadar bir sayıdır; APRS yazılımlarının ve APRS-IS sunucularının sitelerinden öğrenebilirsiniz. Pano passcode'u kendisi hesaplamaz, siz girersiniz:
 
-- Ekranda AYARLAR → APRS-IS → passcode kutusu → **Kaydet** (silmek için **Sil**), ya da web panelinde AYARLAR → "APRS-IS passcode".
+- Ekranda AYARLAR → APRS → passcode kutusu → **Kaydet** (silmek için **Sil**), ya da web panelinde AYARLAR → "APRS-IS passcode".
 - Passcode yalnız panonun belleğinde saklanır; ekranda, web panelinde ve ayar yedeği dosyasında gösterilmez.
 - Passcode yoksa pano **yalnız dinler**: mesajları gösterir ama onay göndermez (ekranda "Yalnız dinleme (passcode yok)").
 - Passcode yanlışsa sunucu girişi doğrulamaz; ekranda "Passcode doğrulanmadı" yazar ve yine onay gönderilmez.
@@ -278,29 +278,32 @@ Takvim günde bir kez internetten yenilenir. İnternet yokken son indirilen takv
 
 ## 11. AYARLAR sekmesi
 
-Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutulara dokununca **Türkçe Q klavye** açılır.
+Solda sekiz bölümlük bir menü vardır; birine dokununca o bölümün ayarları sağda açılır. Sayfayı kaydırmanız gerekmez. Başka bir sekmeye geçip dönerseniz son açtığınız bölüm açık kalır.
 
-| Bölüm | Ne yapar |
-|---|---|
-| **İstasyon ve operatör** | Çağrı işareti, lokatör, açılış ekranındaki ad soyad ve e-posta, DX cluster sunucusu, portu ve giriş çağrısı. Cluster alanlarının hemen altında **Cluster yeniden bağlan** düğmesi var. Değişikliklerden sonra en alttaki **Kaydet**'e basın: bu bölümdeki bütün alanları birlikte kaydeder. Bir alan hatalıysa hiçbiri kaydedilmez; ileti hatalı alanın adını söyler ve o kutu kırmızı çerçeveyle işaretlenir. |
-| **Ekran parlaklığı** | %30–100. Ekranı yazılımla karartır; arka ışık bu kartta yalnız açılıp kapanabildiği için güç tüketimi değişmez. |
-| **Ekran koruyucu** | Belirli bir süre dokunulmazsa arka ışığı gerçekten kapatır (güç tasarrufu). İsteğe bağlı gece aralığı. Kapalı ekrana ilk dokunuş yalnız ekranı açar, hiçbir düğmeye basmaz. |
-| **Otomatik gezinme** | Sekmeler arasında belirli aralıkla kendiliğinden geçer. Ekrana dokununca 60 saniye bekler. |
-| **Gray line haritası** | Harita güncelleme aralığı (1–30 dk). |
-| **Uydu geçişleri** | Gösterilecek gruplar, en düşük tepe açısı, hatırlatmanın kaç dakika önce geleceği. |
-| **APRS-IS** | Aç/kapat, dinleme ve alarm yarıçapı, tekrar alarm süresi, listeden düşme süresi, yalnız hareket edenler. |
-| **Bildirimler** | Gece sessiz aralığı, şeridin yanıp sönmesi, deneme bildirimi. |
-| **Yarışma takvimi** | Ne kadar ilerisinin gösterileceği (1 hafta – 3 ay), sekmenin Ajanda mı Liste mi açılacağı, yıldızlı yarışmaların ne zaman hatırlatılacağı (kapalı, 1 saat, 1 gün önce). Açılış görünümü pano yeniden başlayınca uygulanır. |
-| **Pil ölçümü** | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 13. bölüm). |
-| **Kayıtlı Wi-Fi ağları** | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. **Ağları tara** düğmesi çevredeki ağları gösterir (aşağıya bakın). |
-| **Web paneli** | Panelin adresi ve ayar şifresini değiştirme. Kutuyu boş bırakıp düğmeye basarsanız (onay sorulur) şifre kaldırılır: web paneli hiç şifre sormaz, ama yedekten ayar yükleme kapanır. |
-| **Durum ve bakım** | IP adresi, sinyal gücü, pano son açılışta neden yeniden başladı ("Son açılış": güç verildi, yazılımla yeniden başlatma, çökme, güç düşmesi...), kurulum portalını açma, yeniden başlatma. |
+Yazı girilen kutulara dokununca **Türkçe Q klavye** açılır. Kutu klavyenin altında kalacaksa bölüm yukarı kayar, klavye kapanınca yerine döner.
+
+| Menü | Kart | Ne yapar |
+|---|---|---|
+| **İstasyon** | İstasyon ve DX cluster | Üst kartta çağrı işareti, lokatör, açılış ekranındaki ad soyad ve e-posta; alt kartta DX cluster sunucusu, portu, giriş çağrısı ve **Yeniden bağlan** düğmesi (kayıtlı ayarla bağlanır). Değişikliklerden sonra yeşil **Kaydet**'e basın: iki karttaki bütün alanları birlikte kaydeder. Bir alan hatalıysa hiçbiri kaydedilmez; ileti hatalı alanın adını söyler ve o kutu kırmızı çerçeveyle işaretlenir. Kaydetmeden başka bölüme geçerseniz yazdıklarınız durur. |
+| **Ekran** | Ekran parlaklığı | %30–100. Ekranı yazılımla karartır; arka ışık bu kartta yalnız açılıp kapanabildiği için güç tüketimi değişmez. |
+|  | Ekran koruyucu | Belirli bir süre dokunulmazsa arka ışığı gerçekten kapatır (güç tasarrufu). İsteğe bağlı gece aralığı. Kapalı ekrana ilk dokunuş yalnız ekranı açar, hiçbir düğmeye basmaz. |
+|  | Otomatik gezinme | Sekmeler arasında belirli aralıkla kendiliğinden geçer. Ekrana dokununca 60 saniye bekler. |
+| **Yayılım ve uydu** | Gray line haritası | Harita güncelleme aralığı (1–30 dk). |
+|  | Uydu geçişleri | Gösterilecek gruplar, en düşük tepe açısı, hatırlatmanın kaç dakika önce geleceği. |
+| **Wi-Fi** | Kayıtlı Wi-Fi ağları | En çok 10 ağ (liste 5 satır görünür, parmakla kaydırılır). Liste doluyken yeni ağ eklenirse en eski kayıt çıkar. Pano en güçlü sinyalli kayıtlı ağa bağlanır. Eski sürümden geçerken kayıtlı ağlar korunur. **Ağları tara** düğmesi çevredeki ağları gösterir (aşağıya bakın). Sağ üstte kayıtlı ağ sayısı yazar. |
+| **APRS** | APRS-IS | Aç/kapat, dinleme ve alarm yarıçapı, tekrar alarm süresi, listeden düşme süresi, yalnız hareket edenler, kendi çağrınızı hariç tutma, passcode. |
+| **Bildirim, takvim** | Bildirimler | Gece sessiz aralığı, şeridin yanıp sönmesi, deneme bildirimi. |
+|  | Yarışma takvimi | Ne kadar ilerisinin gösterileceği (1 hafta – 3 ay), sekmenin Ajanda mı Liste mi açılacağı, yıldızlı yarışmaların ne zaman hatırlatılacağı (kapalı, 1 saat, 1 gün önce). Açılış görünümü pano yeniden başlayınca uygulanır. |
+| **CAT, pil** | CAT (TS-480) | Telsiz bağlantısını açma, seri hız, bant dışı QSY uyarısı, bağlantı durumu. Pano telsize yayına geçme, güç ya da menü komutu göndermez. |
+|  | Pil ölçümü | Yalnız pil gerilimi ölçmek için ek devre taktıysanız açın (bkz. 13. bölüm). |
+| **Sistem** | Web paneli | Panelin adresi ve ayar şifresini değiştirme. Kutuyu boş bırakıp düğmeye basarsanız (onay sorulur) şifre kaldırılır: web paneli hiç şifre sormaz, ama yedekten ayar yükleme kapanır. |
+|  | Durum | IP adresi, sinyal gücü, pano son açılışta neden yeniden başladı ("Son açılış": güç verildi, yazılımla yeniden başlatma, çökme, güç düşmesi...), kurulum portalını açma, yeniden başlatma. |
 
 ---
 
 ### Çevredeki Wi-Fi ağını ekleme
 
-1. AYARLAR → **Kayıtlı Wi-Fi ağları** → **Ağları tara**. Birkaç saniye içinde ağlar, sinyali en güçlü olan üstte listelenir (en çok 20).
+1. AYARLAR → **Wi-Fi** → **Ağları tara**. Birkaç saniye içinde ağlar, sinyali en güçlü olan üstte listelenir (en çok 20).
 2. Eklemek istediğiniz ağa dokunun, şifresini yazın (**Göster** ile kontrol edebilirsiniz), **Kaydet**'e basın. Açık ağda şifre sorulmaz.
 3. Yanında "kayıtlı" yazan bir ağa dokunup yeni şifre girerseniz eski şifrenin yerine geçer.
 
@@ -313,7 +316,7 @@ Ekranı aşağı kaydırarak tüm ayarlara ulaşırsınız. Yazı girilen kutula
 Pano ile aynı ağdaki bir bilgisayar ya da telefondan tarayıcıyla açabilirsiniz:
 
 - `http://telsiz-panosu.local/` ya da
-- `http://<panonun IP adresi>/` (IP, AYARLAR → Durum bölümünde yazar)
+- `http://<panonun IP adresi>/` (IP, panonun ekranında AYARLAR → Sistem → Durum kartında yazar)
 
 TAKVİM dışında ekrandaki sekmelerin hepsi burada da var (takvimin yalnız ayarları webdedir). Ek olarak uydu seçimi, APRS izleme listesi ve son bildirimler buradan yönetilir.
 
@@ -343,7 +346,7 @@ Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj d
 - Şişmiş, ısınan ya da ezilmiş pili kullanmayın. Şarjı gözetimsiz ve yanıcı yüzey üzerinde yapmayın.
 - Kartta açma/kapama anahtarı yoktur; pil kablosuna bir anahtar eklemek iyi olur.
 
-**Pil yüzdesi göstergesi** için kartın "Sensor AD" soketine iki dirençli bir gerilim bölücü bağlamak gerekir. Bağlantı şeması ve ayrıntılar README'nin "Pil gerilimi" bölümündedir. Bu devre takılı değilse AYARLAR'da pil ölçümünü kapalı bırakın.
+**Pil yüzdesi göstergesi** için kartın "Sensor AD" soketine iki dirençli bir gerilim bölücü bağlamak gerekir. Bağlantı şeması ve ayrıntılar README'nin "Pil gerilimi" bölümündedir. Bu devre takılı değilse AYARLAR → CAT, pil bölümünde pil ölçümünü kapalı bırakın.
 
 **Telsiz istasyonu güvenliği (genel):**
 - Fırtınada dış anteni telsizden ayırın ve topraklayın.
@@ -358,14 +361,14 @@ Kartın üzerinde tek hücre lityum pil (3,7 V Li-ion / LiPo) girişi ve şarj d
 |---|---|
 | Ekran tamamen karanlık | Ekran koruyucu devrede olabilir: ekrana dokunun. Yine açılmıyorsa USB kablosunu çıkarıp takın. Yazılım yüklenirken kablo çekildiyse yazılımı yeniden yükleyin. |
 | Saat yanlış ya da 1970 görünüyor | Pano henüz internete bağlanıp saati alamamıştır. Wi-Fi'yi kontrol edin. |
-| `DXC` kırmızı | İnternet yok ya da cluster sunucusu kapalı. AYARLAR → İstasyon ve operatör → "Cluster yeniden bağlan". |
-| `DXC LOGIN?` | Cluster çağrı işaretinizi kabul etmemiş olabilir. AYARLAR'da giriş çağrısını kontrol edin. |
+| `DXC` kırmızı | İnternet yok ya da cluster sunucusu kapalı. AYARLAR → İstasyon → "Yeniden bağlan". |
+| `DXC LOGIN?` | Cluster çağrı işaretinizi kabul etmemiş olabilir. AYARLAR → İstasyon'da giriş çağrısını kontrol edin. |
 | Hava durumu "Güncellenemedi" | Geçici bağlantı sorunu; pano birkaç dakika içinde yeniden dener. Son veri ekranda kalır. |
-| Uydu listesi boş | Yörünge verileri açılıştan 1–2 dakika sonra gelir. AYARLAR'da grupların açık olduğunu ve tepe açısı sınırının çok yüksek olmadığını kontrol edin. |
-| APRS listesi boş | APRS-IS varsayılan kapalıdır; AYARLAR'dan açın. Yarıçapı büyütün. |
+| Uydu listesi boş | Yörünge verileri açılıştan 1–2 dakika sonra gelir. AYARLAR → Yayılım ve uydu'da grupların açık olduğunu ve tepe açısı sınırının çok yüksek olmadığını kontrol edin. |
+| APRS listesi boş | APRS-IS varsayılan kapalıdır; AYARLAR → APRS'ten açın. Yarıçapı büyütün. |
 | Yarışma takvimi boş | İlk indirme Wi-Fi ve saat geldikten sonra yapılır. "Takvim alınamadı" yazıyorsa pano kendiliğinden yeniden dener. Süzgeç düğmelerini HEPSİ ve "Bant: hepsi" yapın. |
-| Pano kendiliğinden yeniden başladı | AYARLAR → Durum'da "Son açılış" satırına bakın. "Güç düşmesi" ya da "Güç verildi" sık görülüyorsa kabloyu/adaptörü değiştirin; "Çökme" görülüyorsa seri logu saklayıp bildirin. |
-| Wi-Fi değişti | AYARLAR → Kayıtlı Wi-Fi ağları'ndan yeni ağı ekleyin ya da kurulum portalını açın. |
+| Pano kendiliğinden yeniden başladı | AYARLAR → Sistem → Durum'da "Son açılış" satırına bakın. "Güç düşmesi" ya da "Güç verildi" sık görülüyorsa kabloyu/adaptörü değiştirin; "Çökme" görülüyorsa seri logu saklayıp bildirin. |
+| Wi-Fi değişti | AYARLAR → Wi-Fi'den yeni ağı ekleyin ya da kurulum portalını açın. |
 
 ---
 

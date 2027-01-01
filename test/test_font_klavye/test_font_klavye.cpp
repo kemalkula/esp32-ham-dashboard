@@ -225,8 +225,11 @@ static void test_takvim_metinleri_sigar() {
         {&font_tr_16, "400 yarışma, 2 hafta · 88 yarışmanın bandı bilinmiyor" "Kaynak: contestclock.com (CC BY 4.0)", 788 - 16},
         // AYARLAR: açılır liste ve başlıkları
         {&font_tr_16, "Yıldızlı yarışmayı hatırlat:", 250}, {&font_tr_16, "Açılış görünümü:", 240}, {&font_tr_20, "1 saat önce", 190 - 50}, {&font_tr_20, "Ajanda", 160 - 50},
-        // AYARLAR: otomatik gezinme satırı (x 92, "Süre:" x 330)
-        {&font_tr_16, "SAAT > YAYILIM > DX > BANT", 330 - 92 - 4}, {&font_tr_16, "> UYDU > APRS > TAKVİM", 330 - 92 - 4},
+        // AYARLAR (madde 46c): kart iç genişliği 612, menü düğmesi 158 - 2 x 10
+        {&font_tr_16, "SAAT > YAYILIM > DX > BANT > UYDU > APRS > TAKVİM", 612},
+        {&font_tr_16, "İstasyon", 138}, {&font_tr_16, "Ekran", 138}, {&font_tr_16, "Yayılım ve uydu", 138}, {&font_tr_16, "Wi-Fi", 138},
+        {&font_tr_16, "APRS", 138}, {&font_tr_16, "Bildirim, takvim", 138}, {&font_tr_16, "CAT, pil", 138}, {&font_tr_16, "Sistem", 138},
+        {&font_tr_20, "500 km", 612 - 534}, {&font_tr_20, "300 sn", 612 - 534}, {&font_tr_16, "Yaklaşma alarmı:", 164 - 13},
         // Ayrıntı penceresi (640 px): düğme yarısı
         {&font_tr_20, "Yıldızla ve hatırlat", 280},
     };

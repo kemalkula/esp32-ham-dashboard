@@ -46,15 +46,12 @@
 #define LOCAL_TZ_SHORT "Local"   // eski config.h'ler için (2026-12-07: "TA" -> "Local")
 #endif
 
-// Kaydırma ölçümü (madde 46): yalnız -DSCROLL_BENCH ile; normal derlemede kod üretmez
+// AYARLAR ölçümü (madde 46): yalnız -DSCROLL_BENCH ile; normal derlemede kod üretmez
 #ifndef SCROLL_BENCH
 #define SCROLL_BENCH 0
 #endif
 #if SCROLL_BENCH
-static bool s_benchRun = false, s_benchOld = false;   // s_benchOld: madde 46 öncesi davranış
-#define SET_OLD s_benchOld
-#else
-#define SET_OLD false
+static bool s_benchRun = false;
 #endif
 
 // ---- Renkler ----
@@ -67,6 +64,7 @@ static bool s_benchRun = false, s_benchOld = false;   // s_benchOld: madde 46 ö
 #define COL_FAIR     lv_color_hex(0xC99A06)
 #define COL_POOR     lv_color_hex(0xC62828)
 #define COL_UNKNOWN  lv_color_hex(0x37474F)
+#define COL_MENU_ON  lv_color_hex(0x1565C0)
 
 #define TAB_SAAT  0
 #define TAB_YAY   1
@@ -89,10 +87,25 @@ static lv_obj_t *solInfo;
 static void extShowControls(const Settings &s);   // harita/uydu/APRS/bildirim ayarları
 static lv_obj_t *dxFilter, *dxMode, *dxCallTa, *dxTable, *dxCount;
 static lv_obj_t *dxCat;                  // CAT açıkken: telsiz frekansı/mod + segment satırı
-static lv_obj_t *setInfo, *setTab;
+static lv_obj_t *setInfo, *setInfo2, *setTab;
+static lv_obj_t *wlBox;                  // AYARLAR > Wi-Fi: kaydırılabilir ağ listesi
 static lv_obj_t *s_tabview;
 static lv_obj_t *bpBtns, *bpTable, *bpInfo;
 static lv_obj_t *s_kb;                   // ortak ekran klavyesi (üst katmanda)
+#define KB_H 230                         // klavye yüksekliği (ekranın altı)
+
+// AYARLAR: solda menü, sağda yalnız seçili bölüm. Sekme içeriği 800 x 374 (480 -
+// başlık 56 - sekme çubuğu 50); iç boşlukla 792 x 366. Sayfa kaymaz.
+#define SET_PAD     4
+#define SET_MENU_W  158                                     // 8 düğme x 43 px, 46 px arayla
+#define SET_X       (SET_MENU_W + 6)
+#define SET_W       (800 - 2 * SET_PAD - SET_X)             // 628
+#define SET_H       (480 - 56 - 50 - 2 * SET_PAD)           // 366
+#define SET_IN_W    (SET_W - 2 * 8)                         // kart iç genişliği 612 (mkPanel pad 8)
+#define SET_KB_VIS  (SET_H + SET_PAD - KB_H)                // klavye açıkken görünen yükseklik 140
+enum { SEC_STATION = 0, SEC_SCREEN, SEC_PROP, SEC_WIFI, SEC_APRS, SEC_NOTIFY, SEC_CAT, SEC_SYS, SEC_COUNT };
+static lv_obj_t *s_setBtn[SEC_COUNT], *s_setSecObj[SEC_COUNT];
+static uint8_t   s_setSec = SEC_STATION; // son seçilen bölüm: yalnız RAM'de
 
 // İstasyon konumu (yön/mesafe için), ayar değişince yenilenir
 static double s_myLat = 0, s_myLon = 0;
@@ -152,15 +165,14 @@ static void refreshStationPos() {
 }
 
 // ---------------------------------------------------------------------
-//  Kaydırma sürüyor mu (madde 46): AYARLAR sayfası, içindeki ağ listesi ve
-//  tarama penceresi. Parmak, fırlatma ve animasyon hepsi LV_EVENT_SCROLL üretir.
+//  Kaydırma sürüyor mu (madde 46): AYARLAR > Wi-Fi'deki ağ listesi ve tarama
+//  penceresi. Parmak, fırlatma ve animasyon hepsi LV_EVENT_SCROLL üretir.
 //  Sürerken uiTick'in ağır işleri (DX tablosu, etiketler, flash önbelleği) bekler.
 // ---------------------------------------------------------------------
 static ScrollHold s_scrollHold;
 static void onSetScroll(lv_event_t *) { shMark(s_scrollHold, lv_tick_get()); }
 static bool setScrolling() {
-    if (SET_OLD) return false;
-    return shActive(s_scrollHold, lv_tick_get(), setTab && lv_obj_is_scrolling(setTab));
+    return shActive(s_scrollHold, lv_tick_get(), wlBox && lv_obj_is_scrolling(wlBox));
 }
 
 // ---------------------------------------------------------------------
@@ -192,7 +204,7 @@ static void kbHide() {
     if (!s_kb) return;
     lv_keyboard_set_textarea(s_kb, nullptr);
     lv_obj_add_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
-    if (setTab) lv_obj_set_style_pad_bottom(setTab, 6, 0);
+    if (setTab) lv_obj_set_y(s_setSecObj[s_setSec], 0);      // yukarı kaydırılan bölüm yerine döner
 }
 
 static void kbEvent(lv_event_t *e) {
@@ -208,21 +220,13 @@ static void taFocus(lv_event_t *e) {
     lv_keyboard_set_textarea(s_kb, ta);
     lv_obj_clear_flag(s_kb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_kb);
-    // AYARLAR uzun bir sayfa: klavye (alt 230 px) kutuyu örtmesin. Altta boşluk
-    // aç ve kutuyu sekmenin en üstüne (başlık etiketi görünür kalsın) kaydır.
-    // Sekmenin görünen yüksekliği 374 px; klavye üstünde 144 px kalır: başlık
-    // (20) + kutu (44) rahat sığar. scroll_to_view yetmez: kutu sekmede görünür
-    // sayıldığında kaydırmaz ama klavyenin altında kalabilir.
-    bool inSet = false;
-    for (lv_obj_t *o = lv_obj_get_parent(ta); o; o = lv_obj_get_parent(o))
-        if (o == setTab) { inSet = true; break; }
-    if (setTab && inSet) {
-        lv_obj_set_style_pad_bottom(setTab, 240, 0);
-        lv_obj_update_layout(setTab);
-        lv_coord_t yIn = ta->coords.y1 - setTab->coords.y1 + lv_obj_get_scroll_y(setTab);
-        lv_coord_t target = yIn - 30;            // 30: kutunun başlık etiketi + pay
-        if (target < 0) target = 0;
-        lv_obj_scroll_to_y(setTab, target, LV_ANIM_ON);
+    // AYARLAR'da klavye (alt 230 px) kutuyu örtecekse bölüm yukarı kaydırılır
+    // (lib/dispset setKbShift); kutu zaten görünüyorsa yerinde kalır. Menü kaymaz.
+    for (lv_obj_t *o = lv_obj_get_parent(ta); o; o = lv_obj_get_parent(o)) {
+        if (o != setTab) continue;
+        lv_obj_t *sec = s_setSecObj[s_setSec];
+        lv_obj_set_y(sec, -setKbShift(ta->coords.y1 - sec->coords.y1, lv_obj_get_height(ta), SET_KB_VIS));
+        break;
     }
 }
 
@@ -1819,7 +1823,7 @@ static void updateAprsTab() {
         for (int c = 0; c < APRS_COLS; c++) if (k[c] >= APRS_TXT_CAP) k[c] = APRS_TXT_CAP - 1;
     }
     if (!n) {
-        snprintf(t[0], APRS_TXT_CAP, "%s", !s.aprsOn ? "APRS-IS kapalı: AYARLAR > APRS-IS (yalnız dinleme, paket gönderilmez)"
+        snprintf(t[0], APRS_TXT_CAP, "%s", !s.aprsOn ? "APRS-IS kapalı: AYARLAR > APRS (yalnız dinleme, paket gönderilmez)"
                                          : v.state == AIS_ONLINE ? "Çevrimiçi, henüz istasyon duyulmadı"
                                          : "Bağlanıyor...");
         lv_label_set_long_mode(aprsCol[0], LV_LABEL_LONG_WRAP);
@@ -2841,22 +2845,24 @@ static void onAnSlider(lv_event_t *e) {
 }
 
 static void setTabRefresh(bool scrolling);
+static void setCloseLists();
 static void onTabChanged(lv_event_t *) {
     s_anLastSwitch = lv_tick_get();      // elle geçiş de sayacı sıfırlar
     kbHide();
+    setCloseLists();
     updateHdrClock(time(nullptr));       // SAAT'e girip çıkınca üst çubuk saati
     setTabRefresh(false);                // AYARLAR açıldıysa yazıları hemen tazele
 }
 
 // ---------------------------------------------------------------------
-//  AYARLAR sekmesi (kaydırılabilir uzun sayfa)
+//  AYARLAR sekmesi (solda 8 düğmeli menü, sağda seçili bölüm)
 // ---------------------------------------------------------------------
 static lv_obj_t *taCall, *taLoc, *taHost, *taPort, *taLogin, *setStatus;
 static lv_obj_t *taOpName, *taOpMail;
 static lv_obj_t *brSlider, *brValue;
 static void brShow(uint8_t pct);
 static void ssShowControls(const Settings &s);
-static lv_obj_t *wlPanel, *wlRows[WL_MAX], *wlName[WL_MAX], *wlRssi[WL_MAX], *wlStatus;
+static lv_obj_t *wlCount, *wlRows[WL_MAX], *wlName[WL_MAX], *wlRssi[WL_MAX], *wlStatus;
 static lv_obj_t *taSsid, *taPass, *taWebPass, *webInfo;
 static char      wlSsidCopy[WL_MAX][WL_SSID_MAX + 1];   // sil onayı için
 static uint32_t  s_wlVerSeen = 0xFFFFFFFF;
@@ -2900,8 +2906,8 @@ static void fillSettingsFields() {
     s_dxDirty = true;                    // yön/mesafe yeni lokatöre göre
 }
 
-// Madde 31: hatalı alan kırmızı çerçeveyle işaretlenir ve görünür yere
-// kaydırılır; ileti alanın adıyla başlar. Bir sonraki Kaydet'te temizlenir.
+// Madde 31: hatalı alan kırmızı çerçeveyle işaretlenir (Kaydet ile aynı
+// bölümde, klavye kapanınca hepsi görünür); ileti alanın adıyla başlar. Bir sonraki Kaydet'te temizlenir.
 static lv_obj_t *s_errTa = nullptr;
 static void fieldErrClear() {
     if (!s_errTa) return;
@@ -2915,7 +2921,6 @@ static void fieldErr(lv_obj_t *ta, const char *txt) {
     s_errTa = ta;
     lv_obj_set_style_border_color(ta, COL_POOR, 0);
     lv_obj_set_style_border_width(ta, 3, 0);
-    lv_obj_scroll_to_view_recursive(ta, LV_ANIM_ON);
 }
 
 static void upperTrim(const char *in, char *out, size_t n) {
@@ -3475,7 +3480,11 @@ static void rebuildWifiList() {
         else snprintf(b, sizeof(b), "%d dBm", r);
         lv_label_set_text(wlRssi[i], b);
     }
+    lv_label_set_text_fmt(wlCount, "%d / %d", (int)l.count, WL_MAX);
+    static int lastCount = -1;
     if (l.count == 0) setMsg(wlStatus, false, "Kayıtlı ağ yok (config.h ağı ya da portal kullanılır)");
+    else if (lastCount == 0) setMsg(wlStatus, true, "Ağ kaydedildi");   // eski kırmızı uyarı kalmasın
+    lastCount = l.count;
     memset(lp, 0, sizeof(*lp));          // şifre kopyası bellekte kalmasın
 }
 
@@ -3541,24 +3550,24 @@ static void onRestartBtn(lv_event_t *) {
     lv_obj_center(mbox);
 }
 
-static lv_obj_t *mkSection(lv_obj_t *tab, lv_coord_t y, lv_coord_t h, const char *title) {
-    lv_obj_t *p = mkPanel(tab, 0, y, 770, h);
+// Bölümün (s_setSecObj) içine kart: y ve h px, genişlik SET_W
+static lv_obj_t *mkSection(lv_obj_t *sec, lv_coord_t y, lv_coord_t h, const char *title) {
+    lv_obj_t *p = mkPanel(sec, 0, y, SET_W, h);
     lv_obj_t *t = mkLabel(p, &font_tr_20, COL_ACCENT, title);
     lv_obj_set_pos(t, 0, 0);
     return p;
 }
 
-// AYARLAR yerleşimi (sekme içeriği 770 px genişlik, bölümler arası 8 px):
-//   İstasyon ve operatör  y    0, h 416  (çağrı+lokatör / ad+e-posta / cluster +
-//                                         Cluster yeniden bağlan / Kaydet en altta)
-//   Ekran parlaklığı      y  424, h 100
-//   Ekran koruyucu        y  532, h 156  (süre kaydırıcısı + gece aralığı)
-//   Pil ölçümü            y  696, h 100
-//   Otomatik gezinme      y  804, h 100
-//   Gray line haritası    y  912, h 100
-//   (buildExtSettings: uydu, APRS, bildirim, yarışma takvimi, CAT bölümleri; y sırayla artar)
-//   Kayıtlı Wi-Fi ağları, Web paneli, Durum (en altta)
-#define SET_GAP 8
+// AYARLAR yerleşimi: bölüm alanı 628 x 366 px, kart iç boşluğu 8, kartlar arası 6.
+//   1 İstasyon          : İstasyon ve operatör 170 | DX cluster 190 (tek Kaydet)
+//   2 Ekran             : Parlaklık 86 | Ekran koruyucu 166 | Otomatik gezinme 102
+//   3 Yayılım ve uydu   : Gray line 106 | Uydu geçişleri 254
+//   4 Wi-Fi             : tek kart (5 satırlık kayan liste, ekleme, tarama)
+//   5 APRS              : tek kart
+//   6 Bildirim, takvim  : Bildirimler 166 | Yarışma takvimi 194
+//   7 CAT, pil          : CAT 242 | Pil ölçümü 118
+//   8 Sistem            : Web paneli 126 | Durum + düğmeler 234
+// Ölçüler değişirse SCROLL_BENCH derlemesi taşan/örtüşen nesneleri yazar.
 
 // ---- Harita / uydu / APRS / bildirim ayarları (2026-12-06) ----
 static lv_obj_t *gmSlider, *gmValue;
@@ -3600,6 +3609,7 @@ static lv_obj_t *mkCheck(lv_obj_t *p, lv_coord_t x, lv_coord_t y, const char *tx
     lv_checkbox_set_text(c, txt);
     lv_obj_set_style_text_font(c, &font_tr_16, 0);
     lv_obj_set_style_text_color(c, COL_TEXT, 0);
+    lv_obj_set_style_pad_ver(c, 10, 0);              // dokunma yüksekliği 42 px
     lv_obj_set_pos(c, x, y);
     lv_obj_add_event_cb(c, cb, LV_EVENT_VALUE_CHANGED, ud);
     return c;
@@ -3632,7 +3642,7 @@ static void aprsPassMsg(bool ok, const char *t) {
     s_apMsgMs = lv_tick_get();
 }
 
-// updateSettingsTab'dan (sn'de bir): durum değiştiyse yaz
+// setTabRefresh'ten (APRS bölümü açıkken sn'de bir): durum değiştiyse yaz
 static void aprsPassShow() {
     if (s_apMsgMs && lv_tick_elaps(s_apMsgMs) < 4000) return;
     s_apMsgMs = 0;
@@ -3789,120 +3799,231 @@ static void catShowSettings() {
     if (strcmp(lv_label_get_text(catInfo), b) != 0) lv_label_set_text(catInfo, b);
 }
 
-static lv_coord_t buildExtSettings(lv_obj_t *tab, lv_coord_t y) {
-    // --- Uydu geçişleri ---
-    lv_obj_t *p = mkSection(tab, y, 150, "Uydu geçişleri (UYDU)");
+static lv_obj_t *mkSwitch(lv_obj_t *p, lv_coord_t x, lv_coord_t y, lv_event_cb_t cb) {
+    lv_obj_t *s = lv_switch_create(p);
+    lv_obj_set_pos(s, x, y);
+    lv_obj_set_size(s, 80, 42);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, nullptr);
+    return s;
+}
+
+// Küçük gri açıklama; birden çok satır \n ile
+static lv_obj_t *mkHint(lv_obj_t *p, lv_coord_t x, lv_coord_t y, const char *txt) {
+    lv_obj_t *l = mkLabel(p, &font_tr_16, COL_DIM, txt);
+    lv_obj_set_pos(l, x, y);
+    return l;
+}
+
+// Kaydırıcı satırı: "ad:" x 0, kaydırıcı x 164..516 (topuz iki uçta ~13 px taşar), değer x 534
+#define SL_X     164
+#define SL_W     352
+#define SL_VAL_X 534
+static lv_obj_t *mkSliderRow(lv_obj_t *p, lv_coord_t y, const char *name, int lo, int hi, lv_event_cb_t cb, lv_obj_t **val) {
+    mkHint(p, 0, y + 3, name);
+    lv_obj_t *s = mkSlider(p, SL_X, y + 4, SL_W, lo, hi, cb);
+    *val = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(*val, SL_VAL_X, y);
+    return s;
+}
+
+// Sabit boyutlu, satır kaydıran metin: uzun değer alttaki denetimin üstüne taşmaz
+static lv_obj_t *mkInfo(lv_obj_t *p, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h, lv_color_t col) {
+    lv_obj_t *l = mkLabel(p, &font_tr_16, col, "");
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_size(l, w, h);
+    lv_obj_set_pos(l, x, y);
+    return l;
+}
+
+// 1) İstasyon: iki kart, tek Kaydet (hepsi doğrulanmadan hiçbiri yazılmaz)
+static void buildSecStation(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, 170, "İstasyon ve operatör");
+    taCall   = mkTa(p, 0,   24, 170, "Çağrı işareti", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
+    taLoc    = mkTa(p, 180, 24, 120, "Lokatör", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_textarea_set_accepted_chars(taCall, TRKB_ACCEPT_CALL);   // Türkçe harf girilemez
+    lv_textarea_set_accepted_chars(taLoc, TRKB_ACCEPT_LOC);
+    mkHint(p, 314, 48, "Çağrı, lokatör: yalnız A-Z 0-9 /\nAd soyadda Türkçe harf olabilir.");
+    taOpName = mkTa(p, 0,   90, 290, "Ad Soyad (açılış ekranı)", OP_NAME_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taOpMail = mkTa(p, 300, 90, 312, "E-posta (açılış ekranı)", OP_EMAIL_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+
+    p = mkSection(sec, 176, 190, "DX cluster");
+    taHost   = mkTa(p, 0,   24, 310, "Sunucu", 63, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taPort   = mkTa(p, 320, 24, 102, "Port", 5, LV_KEYBOARD_MODE_NUMBER);
+    taLogin  = mkTa(p, 432, 24, 180, "Giriş çağrısı", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
+    lv_textarea_set_accepted_chars(taLogin, TRKB_ACCEPT_CALL);
+    lv_textarea_set_accepted_chars(taHost, TRKB_ACCEPT_HOST);
+    lv_textarea_set_accepted_chars(taPort, "0123456789");
+    mkBtn(p, 0, 92, 220, 44, LV_SYMBOL_REFRESH "  Yeniden bağlan", onReconnBtn, lv_color_hex(0x37474F));
+    mkHint(p, 230, 96, "kayıtlı ayarla bağlanır\nKaydet: iki kart birlikte");
+    mkBtn(p, 442, 92, 170, 44, LV_SYMBOL_SAVE "  Kaydet", onSaveSettings, lv_color_hex(0x2E7D32));
+    setStatus = mkInfo(p, 0, 138, SET_IN_W, 36, COL_DIM);
+    lv_label_set_text(setStatus, "Ad/e-posta bir sonraki açılışta görünür. Cluster değişirse yeniden bağlanır.");
+}
+
+// 2) Ekran
+static void buildSecScreen(lv_obj_t *sec) {
+    // Parlaklık: yazılım karartması (PWM yok)
+    lv_obj_t *p = mkSection(sec, 0, 86, "Ekran parlaklığı");
+    mkHint(p, 180, 4, "yazılımla karartma, güç tasarrufu yok");
+    brSlider = mkSliderRow(p, 38, "Işık:", DIM_MIN_PCT, DIM_MAX_PCT, onBrSlider, &brValue);
+
+    // Ekran koruyucu: arka ışığı gerçekten kapatır
+    p = mkSection(sec, 92, 166, "Ekran koruyucu (arka ışığı kapatır)");
+    mkHint(p, 0, 26, "İlk dokunuş yalnız ekranı açar, veri çekimi sürer.\n"
+                     "Gece: dokununca 1 dk açılır, aralık bitince kendisi açılır.");
+    ssSlider = mkSliderRow(p, 70, "Dokunulmazsa:", 0, SS_MAX_MIN, onSsSlider, &ssValue);
+    ntSwitch = mkSwitch(p, 0, 106, onNtChanged);
+    mkHint(p, 92, 118, "Gece kapat (" LOCAL_TZ_SHORT "):");
+    ntStartDd = mkTimeDd(p, 250, 105);
+    lv_obj_set_pos(mkLabel(p, &font_tr_20, COL_DIM, "-"), 378, 115);
+    ntEndDd = mkTimeDd(p, 394, 105);
+
+    // Otomatik gezinme (süre yalnız anahtar açıkken görünür)
+    p = mkSection(sec, 264, 102, "Sekmeler arası otomatik gezinme");
+    mkHint(p, 0, 25, "SAAT > YAYILIM > DX > BANT > UYDU > APRS > TAKVİM");
+    anSwitch = mkSwitch(p, 0, 44, onAnSwitch);
+    anSliderLbl = mkHint(p, 100, 57, "Süre:");
+    anSlider = mkSlider(p, SL_X, 58, SL_W, AN_MIN_SEC, AN_MAX_SEC, onAnSlider);
+    anValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
+    lv_obj_set_pos(anValue, SL_VAL_X, 54);
+}
+
+// 3) Yayılım ve uydu
+static void buildSecProp(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, 106, "Gray line haritası (YAYILIM)");
+    mkHint(p, 0, 26, "yalnız sekme ve ekran açıkken çizilir");
+    gmSlider = mkSliderRow(p, 56, "Yenileme:", GM_MIN_MIN, GM_MAX_MIN, onGmSlider, &gmValue);
+
+    p = mkSection(sec, 112, 254, "Uydu geçişleri (UYDU)");
     for (int g = 0; g < SG_COUNT; g++)
         satGrpCb[g] = mkCheck(p, g * 150, 32, SAT_GROUP_NAMES[g], onSatGrp, (void *)(intptr_t)g);
-    lv_obj_t *l = mkLabel(p, &font_tr_16, COL_DIM, "En düşük tepe:");
-    lv_obj_set_pos(l, 0, 74);
-    satElSlider = mkSlider(p, 150, 76, 470, SP_EL_MIN, SP_EL_MAX, onSatSlider);
-    satElValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
-    lv_obj_set_pos(satElValue, 660, 70);
-    l = mkLabel(p, &font_tr_16, COL_DIM, "Hatırlatma:");
-    lv_obj_set_pos(l, 0, 108);
-    satRmSlider = mkSlider(p, 150, 110, 470, SP_REM_MIN, SP_REM_MAX, onSatSlider);
-    satRmValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
-    lv_obj_set_pos(satRmValue, 660, 104);
-    lv_obj_t *h = mkLabel(p, &font_tr_16, COL_DIM, "uydu başına: web paneli; hatırlatma: UYDU'da satıra dokun");
-    lv_obj_set_pos(h, 250, 2);
-    y += 150 + SET_GAP;
+    satElSlider = mkSliderRow(p, 92, "En düşük tepe:", SP_EL_MIN, SP_EL_MAX, onSatSlider, &satElValue);
+    satRmSlider = mkSliderRow(p, 140, "Hatırlatma:", SP_REM_MIN, SP_REM_MAX, onSatSlider, &satRmValue);
+    mkHint(p, 0, 190, "Tek tek uydu seçimi: web paneli.\nHatırlatma: UYDU sekmesinde satıra dokunun.");
+}
 
-    // --- APRS-IS (yalnız dinleme) ---
-    p = mkSection(tab, y, 340, "APRS-IS (dinleme; passcode varsa yalnız mesaj ack'i)");
-    aprsSwitch = lv_switch_create(p);
-    lv_obj_set_pos(aprsSwitch, 0, 32);
-    lv_obj_set_size(aprsSwitch, 80, 40);
-    lv_obj_add_event_cb(aprsSwitch, onAprsSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    l = mkLabel(p, &font_tr_16, COL_DIM, APRSIS_HOST ":14580. Passcode yoksa pass -1 (yalnız dinleme).\nKonum/mesaj GÖNDERİLMEZ; yalnız gelen mesaja ack. İzleme listesi web'de.");
-    lv_obj_set_pos(l, 92, 32);
+// 4) Wi-Fi. En çok 10 satır: 5 satırlık (210 px) dikey kaydırılabilir kutu; gizli
+// satırlar kaydırma alanına girmez, 5 ve altında kaydırma çubuğu görünmez.
+static void buildSecWifi(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, SET_H, "Kayıtlı Wi-Fi ağları");
+    wlCount = mkLabel(p, &font_tr_20, COL_DIM, "");
+    lv_obj_align(wlCount, LV_ALIGN_TOP_RIGHT, 0, 0);
+    wlBox = lv_obj_create(p);
+    lv_obj_remove_style_all(wlBox);
+    lv_obj_set_pos(wlBox, 0, 26);
+    lv_obj_set_size(wlBox, SET_IN_W, 5 * 42);
+    lv_obj_set_scroll_dir(wlBox, LV_DIR_VER);
+    lv_obj_add_event_cb(wlBox, onSetScroll, LV_EVENT_SCROLL, nullptr);
+    lv_obj_set_scrollbar_mode(wlBox, LV_SCROLLBAR_MODE_AUTO);
+    for (int i = 0; i < WL_MAX; i++) {
+        wlRows[i] = lv_obj_create(wlBox);
+        lv_obj_remove_style_all(wlRows[i]);
+        lv_obj_set_pos(wlRows[i], 0, i * 42);
+        lv_obj_set_size(wlRows[i], SET_IN_W - 10, 42);   // sağda kaydırma çubuğuna yer
+        lv_obj_clear_flag(wlRows[i], LV_OBJ_FLAG_SCROLLABLE);
+        wlName[i] = mkLabel(wlRows[i], &font_tr_20, COL_TEXT, "");
+        lv_label_set_long_mode(wlName[i], LV_LABEL_LONG_DOT);
+        lv_obj_set_size(wlName[i], 370, 24);
+        lv_obj_set_pos(wlName[i], 4, 9);
+        wlRssi[i] = mkHint(wlRows[i], 384, 12, "");
+        mkBtn(wlRows[i], 480, 1, 120, 40, LV_SYMBOL_TRASH " Sil", onWifiDel, lv_color_hex(0x8E2424), (void *)(intptr_t)i);
+        lv_obj_add_flag(wlRows[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    taSsid = mkTa(p, 0, 238, 220, "Yeni ağ SSID", WL_SSID_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    taPass = mkTa(p, 230, 238, 220, "Şifre", WL_PASS_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_textarea_set_password_mode(taPass, true);
+    mkBtn(p, 460, 258, 152, 44, LV_SYMBOL_PLUS "  Ekle", onWifiAdd, lv_color_hex(0x1565C0));
+    wlStatus = mkInfo(p, 0, 310, 400, 36, COL_DIM);
+    lv_label_set_text(wlStatus, "Açılışta taranır, kayıtlılardan sinyali en güçlü olana bağlanılır.");
+    mkBtn(p, 412, 306, 200, 44, LV_SYMBOL_WIFI "  Ağları tara", onSwOpen, lv_color_hex(0x2E7D32));   // madde 43
+}
+
+// 5) APRS-IS
+static void buildSecAprs(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, SET_H, "APRS-IS (dinleme; passcode varsa yalnız mesaj ack'i)");
+    aprsSwitch = mkSwitch(p, 0, 28, onAprsSwitch);
+    mkHint(p, 92, 31, APRSIS_HOST ":14580. Konum/mesaj GÖNDERİLMEZ,\nyalnız gelen mesaja ack. İzleme listesi web'de.");
     static const char *names[4] = {"Filtre yarıçapı:", "Yaklaşma alarmı:", "Tekrar alarm:", "Listeden düşme:"};
     static const int lo[4] = {APRS_RAD_MIN, 0, APRS_CD_MIN, APRS_AGE_MIN}, hi[4] = {APRS_RAD_MAX, APRS_AL_MAX, APRS_CD_MAX, APRS_AGE_MAX};
-    for (int i = 0; i < 4; i++) {
-        l = mkLabel(p, &font_tr_16, COL_DIM, names[i]);
-        lv_obj_set_pos(l, 0, 86 + i * 34);
-        aprsSl[i] = mkSlider(p, 150, 88 + i * 34, 470, lo[i], hi[i], onAprsSlider);
-        aprsSlVal[i] = mkLabel(p, &font_tr_20, COL_TEXT, "");
-        lv_obj_set_pos(aprsSlVal[i], 640, 82 + i * 34);
-    }
-    aprsMovCb = mkCheck(p, 0, 224, "Alarm yalnız hareket edenler", onAprsCheck, nullptr);
-    aprsXsCb  = mkCheck(p, 330, 224, "Kendi çağrımı hariç tut", onAprsCheck, nullptr);
-    taAprsPass = mkTa(p, 0, 268, 140, nullptr, 5, LV_KEYBOARD_MODE_NUMBER);
+    for (int i = 0; i < 4; i++)
+        aprsSl[i] = mkSliderRow(p, 82 + i * 35, names[i], lo[i], hi[i], onAprsSlider, &aprsSlVal[i]);
+    aprsMovCb = mkCheck(p, 0, 218, "Alarm yalnız hareket edenler", onAprsCheck, nullptr);
+    aprsXsCb  = mkCheck(p, 320, 218, "Kendi çağrımı hariç tut", onAprsCheck, nullptr);
+    taAprsPass = mkTa(p, 0, 264, 180, nullptr, 5, LV_KEYBOARD_MODE_NUMBER);
     lv_textarea_set_placeholder_text(taAprsPass, "passcode");
     lv_textarea_set_accepted_chars(taAprsPass, "0123456789");
     lv_textarea_set_password_mode(taAprsPass, true);
-    mkBtn(p, 150, 268, 130, 44, LV_SYMBOL_SAVE "  Kaydet", onAprsPassSave, lv_color_hex(0x37474F));
-    mkBtn(p, 290, 268, 90, 44, "Sil", onAprsPassClear, lv_color_hex(0x6D4C41));
-    aprsPassInfo = mkLabel(p, &font_tr_16, COL_DIM, "");
-    lv_label_set_long_mode(aprsPassInfo, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(aprsPassInfo, 360);
-    lv_obj_set_pos(aprsPassInfo, 392, 266);
-    y += 340 + SET_GAP;
+    mkBtn(p, 190, 264, 150, 44, LV_SYMBOL_SAVE "  Kaydet", onAprsPassSave, lv_color_hex(0x37474F));
+    mkBtn(p, 350, 264, 100, 44, "Sil", onAprsPassClear, lv_color_hex(0x6D4C41));
+    aprsPassInfo = mkInfo(p, 0, 313, SET_IN_W, 36, COL_DIM);
+}
 
-    // --- Bildirimler ---
-    p = mkSection(tab, y, 150, "Bildirimler (uydu, APRS, yarışma)");
-    nfQSwitch = lv_switch_create(p);
-    lv_obj_set_pos(nfQSwitch, 0, 34);
-    lv_obj_set_size(nfQSwitch, 80, 40);
-    lv_obj_add_event_cb(nfQSwitch, onNfChanged, LV_EVENT_VALUE_CHANGED, nullptr);
-    l = mkLabel(p, &font_tr_16, COL_DIM, "Gece sessiz (" LOCAL_TZ_SHORT "):");
-    lv_obj_set_pos(l, 92, 44);
-    nfQSDd = mkTimeDd(p, 250, 32, onNfChanged);
-    l = mkLabel(p, &font_tr_20, COL_DIM, "-");
-    lv_obj_set_pos(l, 378, 42);
-    nfQEDd = mkTimeDd(p, 394, 32, onNfChanged);
-    l = mkLabel(p, &font_tr_16, COL_DIM, "sessizde: yalnız web\nlistesi, ekran uyanmaz");
-    lv_obj_set_pos(l, 530, 34);
-    nfBlinkCb = mkCheck(p, 0, 96, "Şerit yanıp sönsün", onNfChanged, nullptr);
-    mkBtn(p, 330, 88, 260, 40, LV_SYMBOL_BELL "  Deneme bildirimi", onNfTest, lv_color_hex(0x37474F));
-    y += 150 + SET_GAP;
+// 6) Bildirim, takvim
+static void buildSecNotify(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, 166, "Bildirimler (uydu, APRS, yarışma)");
+    nfQSwitch = mkSwitch(p, 0, 30, onNfChanged);
+    mkHint(p, 92, 42, "Gece sessiz (" LOCAL_TZ_SHORT "):");
+    nfQSDd = mkTimeDd(p, 250, 29, onNfChanged);
+    lv_obj_set_pos(mkLabel(p, &font_tr_20, COL_DIM, "-"), 378, 39);
+    nfQEDd = mkTimeDd(p, 394, 29, onNfChanged);
+    mkHint(p, 0, 80, "sessizde yalnız web listesine düşer, ekran uyanmaz");
+    nfBlinkCb = mkCheck(p, 0, 105, "Şerit yanıp sönsün", onNfChanged, nullptr);
+    mkBtn(p, 342, 104, 270, 44, LV_SYMBOL_BELL "  Deneme bildirimi", onNfTest, lv_color_hex(0x37474F));
 
-    // --- Yarışma takvimi (madde 44) ---
-    p = mkSection(tab, y, 112, "Yarışma takvimi (TAKVİM)");
+    p = mkSection(sec, 172, 194, "Yarışma takvimi (TAKVİM)");   // madde 44
     static const char *ctl[3] = {"Süre:", "Açılış görünümü:", "Yıldızlı yarışmayı hatırlat:"};
     static const char *cto[3] = {"1 hafta\n2 hafta\n1 ay\n2 ay\n3 ay", "Ajanda\nListe", "Kapalı\n1 saat önce\n1 gün önce"};
     for (int i = 0; i < 3; i++) {
-        l = mkLabel(p, &font_tr_16, COL_DIM, ctl[i]);
-        lv_obj_set_pos(l, i * 250, 30);
+        mkHint(p, 0, 43 + i * 49, ctl[i]);
         ctDd[i] = lv_dropdown_create(p);
         lv_dropdown_set_options_static(ctDd[i], cto[i]);
-        lv_obj_set_pos(ctDd[i], i * 250, 52);
-        lv_obj_set_size(ctDd[i], i == 2 ? 190 : 160, 44);
+        lv_obj_set_pos(ctDd[i], 250, 30 + i * 49);
+        lv_obj_set_size(ctDd[i], 200, 44);
         lv_obj_set_style_text_font(ctDd[i], &font_tr_20, 0);
         lv_obj_set_style_text_font(lv_dropdown_get_list(ctDd[i]), &font_tr_20, 0);
         lv_obj_add_event_cb(ctDd[i], onCtChanged, LV_EVENT_VALUE_CHANGED, nullptr);
     }
-    y += 112 + SET_GAP;
+}
 
-    // --- CAT (Kenwood TS-480) ---
-    p = mkSection(tab, y, 200, "CAT (TS-480)");
-    catSwitch = lv_switch_create(p);
-    lv_obj_set_pos(catSwitch, 0, 32);
-    lv_obj_set_size(catSwitch, 80, 40);
-    lv_obj_add_event_cb(catSwitch, onCatSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    l = mkLabel(p, &font_tr_16, COL_DIM, "Yalnız okuma + frekans/mod ayarı (FA/MD), her QSY onaylı.\nYayına geçirme, güç, anten, menü komutu GÖNDERİLMEZ.");
-    lv_obj_set_pos(l, 92, 32);
-    l = mkLabel(p, &font_tr_16, COL_DIM, "Hız:");
-    lv_obj_set_pos(l, 0, 96);
+// 7) CAT (Kenwood TS-480) ve pil
+static void buildSecCat(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, 242, "CAT (TS-480)");
+    catSwitch = mkSwitch(p, 0, 28, onCatSwitch);
+    mkHint(p, 92, 31, "Okuma + frekans/mod ayarı, her QSY onaylı.\nTX/PTT, güç, anten, menü komutu GÖNDERİLMEZ.");
+    mkHint(p, 0, 92, "Hız:");
     catBaudDd = lv_dropdown_create(p);
     lv_dropdown_set_options(catBaudDd, "4800\n9600\n19200\n38400\n57600\n115200");
-    lv_obj_set_pos(catBaudDd, 44, 84);
+    lv_obj_set_pos(catBaudDd, 44, 79);
     lv_obj_set_size(catBaudDd, 130, 44);
     lv_obj_set_style_text_font(catBaudDd, &font_tr_20, 0);
     lv_obj_set_style_text_font(lv_dropdown_get_list(catBaudDd), &font_tr_20, 0);
     lv_obj_add_event_cb(catBaudDd, onCatBaud, LV_EVENT_VALUE_CHANGED, nullptr);
-    catWarnSwitch = lv_switch_create(p);
-    lv_obj_set_pos(catWarnSwitch, 200, 86);
-    lv_obj_set_size(catWarnSwitch, 80, 40);
-    lv_obj_add_event_cb(catWarnSwitch, onCatWarnSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    l = mkLabel(p, &font_tr_16, COL_DIM, "Bant dışı QSY uyarısı (onay penceresinde\nTR tahsisi / amatör bant dışı satırı)");
-    lv_obj_set_pos(l, 292, 86);
-    catInfo = mkLabel(p, &font_tr_16, COL_TEXT, "");
-    lv_label_set_long_mode(catInfo, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(catInfo, 754);
-    lv_obj_set_pos(catInfo, 0, 140);
-    y += 200 + SET_GAP;
-    return y;
+    catWarnSwitch = mkSwitch(p, 200, 80, onCatWarnSwitch);
+    mkHint(p, 292, 83, "Bant dışı QSY uyarısı (onayda TR\ntahsisi / amatör bant dışı satırı)");
+    catInfo = mkInfo(p, 0, 132, SET_IN_W, 94, COL_TEXT);
+
+    // Pil: varsayılan kapalı; J6/IO6'ya dış bölücü gerekir
+    p = mkSection(sec, 248, 118, "Pil ölçümü (J6 / IO6, dış bölücü gerekir)");
+    batSwitch = mkSwitch(p, 0, 34, onBatSwitch);
+    batInfo = mkInfo(p, 92, 30, SET_IN_W - 92, 72, COL_TEXT);
+}
+
+// 8) Sistem: web paneli, durum, portal, yeniden başlatma
+static void buildSecSystem(lv_obj_t *sec) {
+    lv_obj_t *p = mkSection(sec, 0, 126, "Web paneli");
+    webInfo = mkInfo(p, 0, 25, SET_IN_W, 36, COL_DIM);
+    taWebPass = mkTa(p, 0, 65, 240, nullptr, 32, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_textarea_set_placeholder_text(taWebPass, "yeni web şifresi");
+    lv_textarea_set_password_mode(taWebPass, true);
+    mkBtn(p, 250, 65, 160, 44, LV_SYMBOL_EDIT "  Değiştir", onWebPass, lv_color_hex(0x37474F));
+    mkHint(p, 420, 69, "boş bırakılırsa şifre\nkaldırılır (onaylı)");
+
+    p = mkSection(sec, 132, 234, "Durum");
+    setInfo  = mkInfo(p, 0, 24, 300, 126, COL_TEXT);           // 7 satır
+    setInfo2 = mkInfo(p, 312, 24, 300, 126, COL_TEXT);
+    mkHint(p, 0, 152, "Portal: telefonla '" PORTAL_AP_NAME "' ağına bağlanın, 192.168.4.1'i açın.");
+    mkBtn(p, 0, 173, 300, 44, LV_SYMBOL_WIFI "  Kurulum portalı",  onPortalBtn,  lv_color_hex(0x1565C0));
+    mkBtn(p, 312, 173, 300, 44, LV_SYMBOL_POWER "  Yeniden başlat", onRestartBtn, lv_color_hex(0x6D4C41));
 }
 
 static void extShowControls(const Settings &s) {
@@ -3937,224 +4058,49 @@ static void extShowControls(const Settings &s) {
         if (CAT_BAUDS[i] == s.catBaud) lv_dropdown_set_selected(catBaudDd, i);
     catShowSettings();
 }
+
+static void onSetMenu(lv_event_t *e);
 static void buildSettingsTab(lv_obj_t *tab) {
     setTab = tab;
-    lv_obj_set_scroll_dir(tab, LV_DIR_VER);
-    lv_obj_add_event_cb(tab, onSetScroll, LV_EVENT_SCROLL, nullptr);
-    lv_obj_set_style_pad_all(tab, 6, 0);
-    lv_coord_t y = 0;
-
-    // --- İstasyon, operatör ve DX cluster (tek grup, tek Kaydet) ---
-    // Panel iç alanı 754 x 288. Satır = başlık 20 + kutu 44 = 64, satır arası 68.
-    //   y  28: Çağrı işareti | Lokatör
-    //   y  96: Ad Soyad      | E-posta          (çağrı işaretinin hemen altı)
-    //   y 164: Cluster girişi | Cluster sunucusu | Port
-    //   y 236: [Cluster yeniden bağlan] (madde 31: cluster alanlarının hemen altında)
-    //   y 292: [Kaydet]  "Bu karttaki bütün ayarları kaydeder."  (kartın en altı)
-    //   y 344: durum/uyarı satırı (en çok 3 satır x 18 px -> 398)
-    lv_obj_t *p = mkSection(tab, y, 416, "İstasyon ve operatör");
-    taCall   = mkTa(p, 0,   28, 170, "Çağrı işareti", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
-    taLoc    = mkTa(p, 180, 28, 120, "Lokatör", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
-    lv_textarea_set_accepted_chars(taCall, TRKB_ACCEPT_CALL);   // Türkçe harf girilemez
-    lv_textarea_set_accepted_chars(taLoc, TRKB_ACCEPT_LOC);
-    lv_obj_t *callHint = mkLabel(p, &font_tr_16, COL_DIM, "Çağrı ve lokatör: yalnız A-Z 0-9 /\nAd soyadda Türkçe harf kullanılabilir.");
-    lv_obj_set_pos(callHint, 316, 50);
-    taOpName = mkTa(p, 0,   96, 360, "Ad Soyad (açılış ekranı)", OP_NAME_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
-    taOpMail = mkTa(p, 370, 96, 384, "E-posta (açılış ekranı)", OP_EMAIL_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
-    taLogin  = mkTa(p, 0,   164, 170, "Cluster girişi", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
-    taHost   = mkTa(p, 180, 164, 300, "Cluster sunucusu", 63, LV_KEYBOARD_MODE_TEXT_LOWER);
-    taPort   = mkTa(p, 490, 164, 100, "Port", 5, LV_KEYBOARD_MODE_NUMBER);
-    lv_textarea_set_accepted_chars(taLogin, TRKB_ACCEPT_CALL);
-    lv_textarea_set_accepted_chars(taHost, TRKB_ACCEPT_HOST);
-    lv_textarea_set_accepted_chars(taPort, "0123456789");
-    mkBtn(p, 0, 236, 330, 44, LV_SYMBOL_REFRESH "  Cluster yeniden bağlan", onReconnBtn, lv_color_hex(0x2E7D32));
-    lv_obj_t *recHint = mkLabel(p, &font_tr_16, COL_DIM, "Kayıtlı cluster ayarıyla hemen yeniden\nbağlanır (önce Kaydet'e basın).");
-    lv_obj_set_pos(recHint, 344, 240);
-    mkBtn(p, 0, 292, 200, 44, LV_SYMBOL_SAVE "  Kaydet", onSaveSettings, lv_color_hex(0x1565C0));
-    lv_obj_t *saveHint = mkLabel(p, &font_tr_16, COL_DIM, "Bu karttaki bütün ayarları kaydeder.");
-    lv_obj_set_pos(saveHint, 214, 304);
-    setStatus = mkLabel(p, &font_tr_16, COL_DIM,
-        "Ad/e-posta açılış ekranında bir sonraki açılışta görünür. Cluster değişirse yeniden bağlanır.");
-    lv_label_set_long_mode(setStatus, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(setStatus, 754);
-    lv_obj_set_pos(setStatus, 0, 344);
-    y += 416 + SET_GAP;
-
-    // --- Ekran parlaklığı (yazılım karartması; PWM yok) ---
-    p = mkSection(tab, y, 100, "Ekran parlaklığı");
-    lv_obj_t *brHint = mkLabel(p, &font_tr_16, COL_DIM, "yazılımla karartma: arka ışık kısılmaz, güç tasarrufu yok");
-    lv_obj_set_pos(brHint, 200, 3);
-    lv_obj_t *brl = mkLabel(p, &font_tr_16, COL_DIM, "Işık:");
-    lv_obj_set_pos(brl, 0, 50);
-    brSlider = lv_slider_create(p);
-    lv_slider_set_range(brSlider, DIM_MIN_PCT, DIM_MAX_PCT);
-    lv_obj_set_pos(brSlider, 60, 52);
-    lv_obj_set_size(brSlider, 560, 16);
-    lv_obj_add_event_cb(brSlider, onBrSlider, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_add_event_cb(brSlider, onBrSlider, LV_EVENT_RELEASED, nullptr);
-    brValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
-    lv_obj_set_pos(brValue, 660, 46);
-    y += 100 + SET_GAP;
-
-    // --- Ekran koruyucu (arka ışığı gerçekten kapatır) ---
-    // Panel iç alanı 754 x 140: süre kaydırıcısı y 46, gece satırı y 92..136
-    p = mkSection(tab, y, 156, "Ekran koruyucu (arka ışığı kapatır)");
-    lv_obj_t *ssHint = mkLabel(p, &font_tr_16, COL_DIM, "ilk dokunuş yalnız ekranı açar · veri çekimi sürer");
-    lv_obj_set_pos(ssHint, 0, 24);          // başlığın altında (başlıkla çakışmasın)
-    lv_obj_t *ssl = mkLabel(p, &font_tr_16, COL_DIM, "Dokunulmazsa:");
-    lv_obj_set_pos(ssl, 0, 46);
-    ssSlider = lv_slider_create(p);
-    lv_slider_set_range(ssSlider, 0, SS_MAX_MIN);
-    lv_obj_set_pos(ssSlider, 130, 48);
-    lv_obj_set_size(ssSlider, 490, 16);
-    lv_obj_add_event_cb(ssSlider, onSsSlider, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_add_event_cb(ssSlider, onSsSlider, LV_EVENT_RELEASED, nullptr);
-    ssValue = mkLabel(p, &font_tr_20, COL_TEXT, "Kapalı");
-    lv_obj_set_pos(ssValue, 660, 42);
-    ntSwitch = lv_switch_create(p);
-    lv_obj_set_pos(ntSwitch, 0, 94);
-    lv_obj_set_size(ntSwitch, 80, 40);
-    lv_obj_add_event_cb(ntSwitch, onNtChanged, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_t *ntl = mkLabel(p, &font_tr_16, COL_DIM, "Gece kapat (" LOCAL_TZ_SHORT "):");
-    lv_obj_set_pos(ntl, 92, 104);
-    ntStartDd = mkTimeDd(p, 250, 92);
-    lv_obj_t *ntDash = mkLabel(p, &font_tr_20, COL_DIM, "-");
-    lv_obj_set_pos(ntDash, 378, 102);
-    ntEndDd = mkTimeDd(p, 394, 92);
-    // 530 + 224 = 754 (iç alan sınırı); gerekirse satır kaydırılır
-    lv_obj_t *ntHint = mkLabel(p, &font_tr_16, COL_DIM, "dokununca 1 dk açılır,\nbitince kendisi açılır");
-    lv_label_set_long_mode(ntHint, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(ntHint, 754 - 530);
-    lv_obj_set_pos(ntHint, 530, 94);
-    y += 156 + SET_GAP;
-
-    // --- Pil ölçümü (varsayılan kapalı; J6/IO6'ya dış bölücü gerekir) ---
-    p = mkSection(tab, y, 100, "Pil ölçümü (J6 / IO6, dış bölücü gerekir)");
-    batSwitch = lv_switch_create(p);
-    lv_obj_set_pos(batSwitch, 0, 40);
-    lv_obj_set_size(batSwitch, 80, 40);
-    lv_obj_add_event_cb(batSwitch, onBatSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    batInfo = mkLabel(p, &font_tr_16, COL_TEXT, "");
-    lv_label_set_long_mode(batInfo, LV_LABEL_LONG_DOT);
-    lv_obj_set_size(batInfo, 660, 40);
-    lv_obj_set_pos(batInfo, 92, 40);
-    y += 100 + SET_GAP;
-
-    // --- Otomatik gezinme ---
-    p = mkSection(tab, y, 100, "Sekmeler arası otomatik gezinme");
-    anSwitch = lv_switch_create(p);
-    lv_obj_set_pos(anSwitch, 0, 40);
-    lv_obj_set_size(anSwitch, 80, 40);
-    lv_obj_add_event_cb(anSwitch, onAnSwitch, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_t *al = mkLabel(p, &font_tr_16, COL_DIM, "SAAT > YAYILIM > DX > BANT\n> UYDU > APRS > TAKVİM");
-    lv_obj_set_pos(al, 92, 38);
-    anSliderLbl = mkLabel(p, &font_tr_16, COL_DIM, "Süre:");
-    lv_obj_set_pos(anSliderLbl, 330, 50);
-    anSlider = lv_slider_create(p);
-    lv_slider_set_range(anSlider, AN_MIN_SEC, AN_MAX_SEC);
-    lv_obj_set_pos(anSlider, 380, 52);
-    lv_obj_set_size(anSlider, 260, 16);
-    lv_obj_add_event_cb(anSlider, onAnSlider, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_add_event_cb(anSlider, onAnSlider, LV_EVENT_RELEASED, nullptr);
-    anValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
-    lv_obj_set_pos(anValue, 660, 46);
-    lv_obj_t *anHint = mkLabel(p, &font_tr_16, COL_DIM, "");
-    lv_obj_set_pos(anHint, 92, 0);
-    lv_obj_add_flag(anHint, LV_OBJ_FLAG_HIDDEN);
-
-    y += 100 + SET_GAP;
-
-    // --- Gray line haritası (YAYILIM) ---
-    p = mkSection(tab, y, 100, "Gray line haritası (YAYILIM)");
-    lv_obj_t *gml = mkLabel(p, &font_tr_16, COL_DIM, "Yenileme:");
-    lv_obj_set_pos(gml, 0, 50);
-    gmSlider = lv_slider_create(p);
-    lv_slider_set_range(gmSlider, GM_MIN_MIN, GM_MAX_MIN);
-    lv_obj_set_pos(gmSlider, 130, 52);
-    lv_obj_set_size(gmSlider, 490, 16);
-    lv_obj_add_event_cb(gmSlider, onGmSlider, LV_EVENT_VALUE_CHANGED, nullptr);
-    lv_obj_add_event_cb(gmSlider, onGmSlider, LV_EVENT_RELEASED, nullptr);
-    gmValue = mkLabel(p, &font_tr_20, COL_TEXT, "");
-    lv_obj_set_pos(gmValue, 660, 46);
-    lv_obj_t *gmh = mkLabel(p, &font_tr_16, COL_DIM, "yalnız sekme açıkken ve ekran açıkken çizilir");
-    lv_obj_set_pos(gmh, 0, 26);
-    y += 100 + SET_GAP;
-
-    y = buildExtSettings(tab, y);        // uydu, APRS, bildirim bölümleri
-
-    // --- Kayıtlı Wi-Fi ağları ---
-    wlPanel = mkSection(tab, y, 376, "Kayıtlı Wi-Fi ağları (en çok " WL_MAX_STR ")");
-    // En çok 10 satır: 5 satırlık (210 px) dikey kaydırılabilir kutu; gizli satırlar
-    // kaydırma alanına girmez, 5 ve altında kaydırma çubuğu görünmez.
-    lv_obj_t *wlBox = lv_obj_create(wlPanel);
-    lv_obj_remove_style_all(wlBox);
-    lv_obj_set_pos(wlBox, 0, 30);
-    lv_obj_set_size(wlBox, 750, 5 * 42);
-    lv_obj_set_scroll_dir(wlBox, LV_DIR_VER);
-    lv_obj_add_event_cb(wlBox, onSetScroll, LV_EVENT_SCROLL, nullptr);
-    lv_obj_set_scrollbar_mode(wlBox, LV_SCROLLBAR_MODE_AUTO);
-    for (int i = 0; i < WL_MAX; i++) {
-        wlRows[i] = lv_obj_create(wlBox);
-        lv_obj_remove_style_all(wlRows[i]);
-        lv_obj_set_pos(wlRows[i], 0, i * 42);
-        lv_obj_set_size(wlRows[i], 740, 40);   // sağda kaydırma çubuğuna yer
-        lv_obj_clear_flag(wlRows[i], LV_OBJ_FLAG_SCROLLABLE);
-        wlName[i] = mkLabel(wlRows[i], &font_tr_20, COL_TEXT, "");
-        lv_label_set_long_mode(wlName[i], LV_LABEL_LONG_DOT);
-        lv_obj_set_width(wlName[i], 420);
-        lv_obj_set_pos(wlName[i], 4, 8);
-        wlRssi[i] = mkLabel(wlRows[i], &font_tr_16, COL_DIM, "");
-        lv_obj_set_pos(wlRssi[i], 440, 10);
-        mkBtn(wlRows[i], 612, 2, 120, 36, LV_SYMBOL_TRASH " Sil", onWifiDel, lv_color_hex(0x8E2424), (void *)(intptr_t)i);
-        lv_obj_add_flag(wlRows[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(tab, LV_OBJ_FLAG_SCROLLABLE);      // sayfa kaymaz; yalnız ağ listesi kayar
+    lv_obj_set_style_pad_all(tab, SET_PAD, 0);
+    static const struct { const char *name; void (*build)(lv_obj_t *); } SEC[SEC_COUNT] = {
+        {"İstasyon", buildSecStation},         {"Ekran", buildSecScreen}, {"Yayılım ve uydu", buildSecProp},
+        {"Wi-Fi", buildSecWifi},               {"APRS", buildSecAprs},    {"Bildirim, takvim", buildSecNotify},
+        {"CAT, pil", buildSecCat},             {"Sistem", buildSecSystem}};
+    for (int i = 0; i < SEC_COUNT; i++) {
+        lv_obj_t *b = mkBtn(tab, 0, i * 46, SET_MENU_W, 43, SEC[i].name, onSetMenu,
+                            i == s_setSec ? COL_MENU_ON : COL_PANEL, (void *)(intptr_t)i);
+        lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_set_style_pad_hor(b, 10, 0);
+        lv_obj_t *l = lv_obj_get_child(b, 0);
+        lv_obj_set_style_text_font(l, &font_tr_16, 0);
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
+        s_setBtn[i] = b;
+        lv_obj_t *s = lv_obj_create(tab);
+        lv_obj_remove_style_all(s);
+        lv_obj_set_pos(s, SET_X, 0);
+        lv_obj_set_size(s, SET_W, SET_H);
+        lv_obj_clear_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+        if (i != s_setSec) lv_obj_add_flag(s, LV_OBJ_FLAG_HIDDEN);
+        s_setSecObj[i] = s;
+        SEC[i].build(s);
     }
-    taSsid = mkTa(wlPanel, 0, 240, 260, "Yeni ağ SSID", WL_SSID_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
-    taPass = mkTa(wlPanel, 270, 240, 260, "Şifre", WL_PASS_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
-    lv_textarea_set_password_mode(taPass, true);
-    mkBtn(wlPanel, 540, 260, 210, 44, LV_SYMBOL_PLUS "  Ağ ekle", onWifiAdd, lv_color_hex(0x1565C0));
-    wlStatus = mkLabel(wlPanel, &font_tr_16, COL_DIM, "Açılışta taranır, kayıtlılardan sinyali en güçlü olana bağlanılır.");
-    lv_label_set_long_mode(wlStatus, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(wlStatus, 530);
-    lv_obj_set_pos(wlStatus, 0, 316);
-    mkBtn(wlPanel, 540, 312, 210, 44, LV_SYMBOL_WIFI "  Ağları tara", onSwOpen, lv_color_hex(0x2E7D32));   // madde 43
-    y += 376 + SET_GAP;
-
-    // --- Web paneli ---
-    p = mkSection(tab, y, 130, "Web paneli");
-    webInfo = mkLabel(p, &font_tr_16, COL_DIM, "");
-    lv_obj_set_pos(webInfo, 0, 28);
-    taWebPass = mkTa(p, 0, 50, 260, nullptr, 32, LV_KEYBOARD_MODE_TEXT_LOWER);
-    lv_textarea_set_placeholder_text(taWebPass, "yeni web şifresi");
-    lv_textarea_set_password_mode(taWebPass, true);
-    mkBtn(p, 270, 50, 260, 44, LV_SYMBOL_EDIT "  Şifreyi değiştir", onWebPass, lv_color_hex(0x37474F));
-    lv_obj_t *wpHint = mkLabel(p, &font_tr_16, COL_DIM, "Boş bırakıp basarsanız\nşifre kaldırılır (onaylı).");
-    lv_obj_set_pos(wpHint, 544, 54);
-    y += 130 + SET_GAP;
-
-    // --- Durum + düğmeler ---
-    p = mkSection(tab, y, 330, "Durum");
-    setInfo = mkLabel(p, &font_tr_20, COL_TEXT, "");
-    lv_label_set_long_mode(setInfo, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(setInfo, 440);
-    lv_obj_set_pos(setInfo, 0, 30);
-    // "Cluster yeniden bağlan" 2026-12-10'dan beri İstasyon bölümünde (madde 31)
-    mkBtn(p, 460, 30, 290, 64,  LV_SYMBOL_WIFI "  Kurulum portalı",   onPortalBtn,  lv_color_hex(0x1565C0));
-    mkBtn(p, 460, 104, 290, 64, LV_SYMBOL_POWER "  Yeniden başlat",   onRestartBtn, lv_color_hex(0x6D4C41));
-    lv_obj_t *hint = mkLabel(p, &font_tr_16, COL_DIM,
-        "Portal: telefonla '" PORTAL_AP_NAME "'\nağına bağlanın, 192.168.4.1 adresini açın.");
-    lv_obj_set_pos(hint, 460, 178);
 }
 
-// Yalnız AYARLAR'da görünen yazılar. rssi/RAM her saniye değişir: 5 sn'de bir
-// okunur, metin değişmediyse etikete dokunulmaz (uzun etiket yeniden yerleşmesin).
+// Yalnız AYARLAR'da görünen yazılar; yalnız AÇIK bölümünkiler yazılır. rssi/RAM
+// her saniye değişir: 5 sn'de bir okunur, metin değişmediyse etikete dokunulmaz.
 static RefreshGate s_setGate, s_setSlowGate;
 
-static void updateSettingsTab() {
+static void lblSet(lv_obj_t *l, const char *txt) {
+    if (strcmp(lv_label_get_text(l), txt) != 0) lv_label_set_text(l, txt);
+}
+
+static void updateSysInfo() {
     Settings s = settingsGet();
-    aprsPassShow();                      // madde 32: passcode/doğrulama durumu
     static int      rssi = 0;
     static unsigned ramKb = 0, psramKb = 0;
-    if (rgDue(s_setSlowGate, true, false, lv_tick_get(), 5000) || SET_OLD) {
+    if (rgDue(s_setSlowGate, true, false, lv_tick_get(), 5000)) {
         rssi = (int)WiFi.RSSI();
         ramKb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
         psramKb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
@@ -4165,45 +4111,75 @@ static void updateSettingsTab() {
     static const char *wsTxt[] = {"Bağlanıyor", "Bağlı", "PORTAL AÇIK", "Bağlanamadı"};
     static const char *csTxt[] = {"Boşta", "Bağlanıyor", "Giriş", "Çevrimiçi", "Hata / bekliyor",
                                   "LOGIN? (giriş doğrulanamadı)"};
-    char buf[448];
+    char buf[256];
     snprintf(buf, sizeof(buf),
              "Çağrı işareti: %s\n"
              "Lokatör: %s\n"
              "Cluster: %s:%u\n"
              "Cluster girişi: %s\n"
-             "Cluster durumu: %s\n\n"
+             "Cluster durumu: %s",
+             s.callsign, s.locator, s.clusterHost, s.clusterPort, s.clusterLogin,
+             csTxt[g_clusterState < 6 ? g_clusterState : 0]);
+    lblSet(setInfo, buf);
+    snprintf(buf, sizeof(buf),
              "Wi-Fi: %s\n"
              "SSID: %s\n"
              "IP: %s  RSSI: %d dBm\n"
              "Boş RAM: %u KB  PSRAM: %u KB\n"
              "Son açılış: %s",
-             s.callsign, s.locator, s.clusterHost, s.clusterPort, s.clusterLogin,
-             csTxt[g_clusterState < 6 ? g_clusterState : 0],
              wsTxt[g_wifiState & 3],
              g_wifiState == WS_PORTAL ? PORTAL_AP_NAME : WiFi.SSID().c_str(),
              ipBuf, rssi, ramKb, psramKb, rrText(resetReasonNow()));
-    if (SET_OLD || strcmp(lv_label_get_text(setInfo), buf) != 0) lv_label_set_text(setInfo, buf);
+    lblSet(setInfo2, buf);
 
     if (g_wifiState == WS_CONNECTED)
-        snprintf(buf, sizeof(buf), "Adres: http://%s/   http://%s.local/   %s", ipBuf, WEB_HOSTNAME,
+        snprintf(buf, sizeof(buf), "Adres: http://%s/   http://%s.local/\n%s", ipBuf, WEB_HOSTNAME,
                  wcAuthRequired(s.webPass) ? "(şifre kullanıcısı: admin)" : "(şifresiz: herkes değiştirebilir)");
     else
         snprintf(buf, sizeof(buf), "Wi-Fi bağlanınca: http://<IP>/  http://%s.local/", WEB_HOSTNAME);
-    if (strcmp(lv_label_get_text(webInfo), buf) != 0 &&
-        lv_obj_get_style_text_color(webInfo, 0).full == COL_DIM.full)
-        lv_label_set_text(webInfo, buf);
-    catShowSettings();
-    batShowSettings(s.batOn);
+    if (lv_obj_get_style_text_color(webInfo, 0).full == COL_DIM.full) lblSet(webInfo, buf);   // şifre iletisi dursun
 }
 
-// AYARLAR yazıları: sekme açılınca ve kaydırma bitince hemen, sonra sn'de bir.
-// Sekme kapalıyken, tarama penceresi üstünü örterken ve kaydırırken yazılmaz.
+// AYARLAR yazıları: sekme ya da bölüm açılınca ve kaydırma bitince hemen, sonra
+// sn'de bir. Sekme kapalıyken, tarama penceresi üstünü örterken yazılmaz.
 static void setTabRefresh(bool scrolling) {
-    if (!setInfo) return;
-    const bool vis = SET_OLD || (lv_tabview_get_tab_act(s_tabview) == TAB_SET && !swWin && !s_scrOff);
+    const bool vis = lv_tabview_get_tab_act(s_tabview) == TAB_SET && !swWin && !s_scrOff;
     if (!vis) s_setSlowGate.fresh = false;   // yeniden açılınca RSSI/RAM de hemen okunur
-    if (rgDue(s_setGate, vis, scrolling, lv_tick_get(), 1000)) updateSettingsTab();
+    if (vis && !scrolling && s_setSec == SEC_WIFI && g_wifiListVersion != s_wlVerSeen) {
+        s_wlVerSeen = g_wifiListVersion;
+        rebuildWifiList();
+    }
+    if (!rgDue(s_setGate, vis, scrolling, lv_tick_get(), 1000)) return;
+    switch (s_setSec) {
+        case SEC_APRS: aprsPassShow(); break;    // madde 32: passcode/doğrulama durumu
+        case SEC_CAT:  catShowSettings(); batShowSettings(settingsGet().batOn); break;
+        case SEC_SYS:  updateSysInfo(); break;
+        default: break;
+    }
 }
+
+// Açık açılır liste ekranın çocuğudur: bölümü gizlemek onu kapatmaz
+static void setCloseLists() {
+    lv_obj_t *const dd[] = {ntStartDd, ntEndDd, nfQSDd, nfQEDd, ctDd[0], ctDd[1], ctDd[2], catBaudDd};
+    for (lv_obj_t *d : dd) if (lv_dropdown_is_open(d)) lv_dropdown_close(d);
+}
+
+// Bölüm seç (menü). Kutulardaki kaydedilmemiş yazı durur: nesneler silinmez, gizlenir.
+// Seçim yalnız RAM'de (s_setSec); sekmeye dönünce aynı bölüm açıktır.
+static void setSelect(int i) {
+    kbHide();                                 // kaydırılmış bölümü de yerine koyar
+    setCloseLists();
+    if (i == s_setSec || i < 0 || i >= SEC_COUNT) return;
+    lv_obj_add_flag(s_setSecObj[s_setSec], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(s_setBtn[s_setSec], COL_PANEL, 0);
+    s_setSec = (uint8_t)i;
+    lv_obj_clear_flag(s_setSecObj[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(s_setBtn[i], COL_MENU_ON, 0);
+    if (i == SEC_SYS) lv_obj_set_style_text_color(webInfo, COL_DIM, 0);   // eski şifre iletisi yerine adres
+    s_setGate.fresh = s_setSlowGate.fresh = false;
+    setTabRefresh(false);
+}
+static void onSetMenu(lv_event_t *e) { setSelect((int)(intptr_t)lv_event_get_user_data(e)); }
 
 // Üst çubuk: her sekmede, saniyede bir
 static void updateHeader() {
@@ -4227,90 +4203,114 @@ static void updateHeader() {
 
 #if SCROLL_BENCH
 // ---------------------------------------------------------------------
-//  Kaydırma ölçümü (madde 46). YALNIZ -DSCROLL_BENCH ile derlenir: açılıştan
-//  35 sn sonra AYARLAR'ı kendiliğinden kaydırır, "[BENCH]" satırlarını yazar,
-//  SAAT'e döner (~30 sn). Arka plandaki çekimler tek tarafı kayırmasın diye
-//  eski/yeni iki kez dönüşümlü ölçülür. NVS/flash'a yazmaz (ölçüm boyunca
-//  contestUiTick de çalışmaz).
+//  AYARLAR ölçümü (madde 46c). YALNIZ -DSCROLL_BENCH ile derlenir: açılıştan
+//  35 sn sonra AYARLAR'a geçer, 8 bölümü 2 tur açar, her geçiş için menü
+//  tıklaması -> çizim bitti süresini ve yerleşim denetimini (taşan / kesik /
+//  örtüşen) "[BENCH]" satırlarıyla yazar, SAAT'e döner (~18 sn). NVS/flash'a
+//  yazmaz (ölçüm boyunca contestUiTick de çalışmaz).
 // ---------------------------------------------------------------------
 #define BENCH_START_MS 35000
-#define BENCH_PHASE_MS 7000
-#define BENCH_PHASES   4
-struct BenchStat { uint32_t frames, sum, max, over80, hN, hSum, hMax, tickMax, dxN; };
-static BenchStat s_bs;
-static uint32_t  s_bLastFrame = 0, s_bPhaseAt = 0, s_bSeen = 0;
-static int       s_bPhase = -1;
+#define BENCH_STEP_MS  1000
+#define BENCH_ROUNDS   2
+static const char *const BENCH_NAME[SEC_COUNT] = {"Istasyon", "Ekran", "Yayilim", "Wi-Fi", "APRS", "Bildirim", "CAT", "Sistem"};
+static int       s_bStep = -2;                    // -2: bekliyor, -1: ısınma, sonra 0..15
+static uint32_t  s_bClickUs = 0, s_bDoneUs = 0, s_bStepAt = 0;
+static bool      s_bWait = false;
+static int       s_bOver = 0, s_bCover = 0;
 static void    (*s_bPrevMon)(lv_disp_drv_t *, uint32_t, uint32_t) = nullptr;
 
 static void benchFrame(lv_disp_drv_t *, uint32_t, uint32_t) {   // her çizilen kareden sonra
-    const uint32_t now = lv_tick_get();
-    if (s_bLastFrame) {
-        const uint32_t d = now - s_bLastFrame;
-        s_bs.frames++;
-        s_bs.sum += d;
-        if (d > s_bs.max) s_bs.max = d;
-        if (d > 80) s_bs.over80++;
+    if (s_bWait) { s_bDoneUs = micros(); s_bWait = false; }
+}
+
+// Nesnenin logdaki adı: etiket/düğme yazısının başı; metin kutusunun İÇERİĞİ yazılmaz (şifre olabilir)
+static void benchName(const lv_obj_t *o, char *b, size_t n) {
+    const lv_obj_t *l = lv_obj_check_type(o, &lv_btn_class) ? lv_obj_get_child(o, 0) : o;
+    const char *t = l && lv_obj_check_type(l, &lv_label_class) ? lv_label_get_text(l)
+                  : lv_obj_check_type(o, &lv_checkbox_class) ? lv_checkbox_get_text(o)
+                  : lv_obj_check_type(o, &lv_textarea_class) ? "(metin kutusu)"
+                  : lv_obj_check_type(o, &lv_slider_class) ? "(kaydirici)"
+                  : lv_obj_check_type(o, &lv_switch_class) ? "(anahtar)"
+                  : lv_obj_check_type(o, &lv_dropdown_class) ? "(acilir liste)" : "(kutu)";
+    snprintf(b, n, "%.28s @%d,%d-%d,%d", t, (int)o->coords.x1, (int)o->coords.y1, (int)o->coords.x2, (int)o->coords.y2);
+    for (char *c = b; *c; c++) if (*c == '\n') *c = ' ';
+}
+
+// p'nin çocukları iç alanda mı, etiket yazısı etikete sığıyor mu, kardeşler örtüşüyor mu
+static void benchCheck(lv_obj_t *p, bool print) {
+    char a[80], b[80];
+    lv_area_t in;
+    if (lv_obj_check_type(p, &lv_btn_class)) in = p->coords;   // temanın düğme iç boşluğu sayılmaz
+    else lv_obj_get_content_coords(p, &in);
+    const uint32_t n = lv_obj_get_child_cnt(p);
+    for (uint32_t i = 0; i < n; i++) {
+        lv_obj_t *c = lv_obj_get_child(p, i);
+        if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+        bool over = c->coords.x1 < in.x1 || c->coords.x2 > in.x2 ||
+                    (p != wlBox && (c->coords.y1 < in.y1 || c->coords.y2 > in.y2));   // ağ listesi dikey kayar
+        if (lv_obj_check_type(c, &lv_label_class) && lv_label_get_long_mode(c) == LV_LABEL_LONG_WRAP) {
+            lv_point_t sz;                        // sabit yükseklikli etikette yazının gerçek boyu
+            lv_txt_get_size(&sz, lv_label_get_text(c), lv_obj_get_style_text_font(c, 0), 0, 0, lv_obj_get_width(c), LV_TEXT_FLAG_NONE);
+            if (sz.y > lv_obj_get_height(c)) over = true;
+        }
+        if (over) {
+            s_bOver++;
+            if (print) { benchName(c, a, sizeof(a)); Serial.printf("[BENCH]   tasan: %s\n", a); }
+        }
+        for (uint32_t j = i + 1; j < n; j++) {
+            lv_obj_t *d = lv_obj_get_child(p, j);
+            lv_area_t x;
+            if (lv_obj_has_flag(d, LV_OBJ_FLAG_HIDDEN) || !_lv_area_intersect(&x, &c->coords, &d->coords)) continue;
+            s_bCover++;
+            if (print) {
+                benchName(c, a, sizeof(a));
+                benchName(d, b, sizeof(b));
+                Serial.printf("[BENCH]   ortusen: %s | %s\n", a, b);
+            }
+        }
+        if (lv_obj_check_type(c, &lv_obj_class) || lv_obj_check_type(c, &lv_btn_class)) benchCheck(c, print);
     }
-    s_bLastFrame = now;
-}
-
-void scrollBenchHandler(uint32_t us) {            // main.cpp: lv_timer_handler süresi
-    if (!s_benchRun || s_bs.frames == s_bSeen) return;   // yalnız kare çizen çağrılar
-    s_bSeen = s_bs.frames;
-    s_bs.hN++;
-    s_bs.hSum += us;
-    if (us > s_bs.hMax) s_bs.hMax = us;
-}
-
-static void benchPrint() {
-    const uint32_t f = s_bs.frames ? s_bs.frames : 1, h = s_bs.hN ? s_bs.hN : 1, sum = s_bs.sum ? s_bs.sum : 1;
-    Serial.printf("[BENCH] %s %d: kare %u, aralik ort %.1f / en uzun %u ms, %.1f kare/sn, 80 ms ustu %u, "
-                  "lv_timer_handler ort %.1f / en uzun %.1f ms, uiTick en uzun %.1f ms, DX tablo kurulumu %u\n",
-                  s_benchOld ? "eski" : "yeni", s_bPhase / 2 + 1, (unsigned)s_bs.frames, (double)s_bs.sum / f,
-                  (unsigned)s_bs.max, s_bs.frames * 1000.0 / sum, (unsigned)s_bs.over80, s_bs.hSum / 1000.0 / h,
-                  s_bs.hMax / 1000.0, s_bs.tickMax / 1000.0, (unsigned)s_bs.dxN);
-}
-
-static void benchPhase(int p) {
-    s_bPhase = p;
-    s_benchOld = (p % 2) == 0;
-    s_bs = BenchStat();
-    s_bLastFrame = s_bSeen = 0;
-    s_bPhaseAt = lv_tick_get();
 }
 
 static void benchTick(lv_timer_t *t) {
     lv_disp_drv_t *drv = lv_disp_get_default()->driver;
-    if (s_bPhase < 0) {
+    if (s_bStep == -2) {
         if (millis() < BENCH_START_MS || lv_scr_act() != s_main) return;
         lv_disp_trig_activity(nullptr);           // ekran koruyucu araya girmesin
         lv_tabview_set_act(s_tabview, TAB_SET, LV_ANIM_OFF);
-        lv_obj_update_layout(setTab);
+        setSelect(SEC_COUNT - 1);                 // ısınma: ilk ölçüm de gerçek bölüm geçişi olsun
         s_bPrevMon = drv->monitor_cb;
         drv->monitor_cb = benchFrame;
         s_benchRun = true;
-        Serial.println("[BENCH] basladi: AYARLAR otomatik kaydiriliyor, ekrana dokunmayin");
-        benchPhase(0);
+        s_bStep = -1;
+        s_bStepAt = lv_tick_get();
+        Serial.println("[BENCH] basladi: AYARLAR bolumleri sirayla aciliyor, ekrana dokunmayin");
         return;
     }
-    const uint32_t el = lv_tick_elaps(s_bPhaseAt);
-    if (el >= BENCH_PHASE_MS) {
-        benchPrint();
-        if (s_bPhase + 1 < BENCH_PHASES) { benchPhase(s_bPhase + 1); return; }
-        drv->monitor_cb = s_bPrevMon;
-        s_benchRun = s_benchOld = false;
-        lv_obj_scroll_to_y(setTab, 0, LV_ANIM_OFF);
-        lv_tabview_set_act(s_tabview, TAB_SAAT, LV_ANIM_OFF);
-        updateHdrClock(time(nullptr));
-        Serial.println("[BENCH] bitti");
-        lv_timer_del(t);
+    g_uiBusyMs = millis();                        // dokunma yok: sat.cpp bekletmesi elle
+    if (lv_tick_elaps(s_bStepAt) < BENCH_STEP_MS) return;
+    if (s_bStep >= 0) {
+        const int sec = s_bStep % SEC_COUNT;
+        s_bOver = s_bCover = 0;
+        benchCheck(s_setSecObj[sec], s_bStep < SEC_COUNT);   // ayrıntı yalnız ilk turda
+        if (s_bWait) Serial.printf("[BENCH] bolum %d %s: CIZILMEDI, tasan %d, ortusen %d\n", sec + 1, BENCH_NAME[sec], s_bOver, s_bCover);
+        else Serial.printf("[BENCH] bolum %d %s: %u ms, tasan %d, ortusen %d\n", sec + 1, BENCH_NAME[sec],
+                           (unsigned)((s_bDoneUs - s_bClickUs + 500) / 1000), s_bOver, s_bCover);
+    }
+    if (++s_bStep < BENCH_ROUNDS * SEC_COUNT) {
+        s_bStepAt = lv_tick_get();
+        s_bWait = true;
+        s_bClickUs = micros();
+        lv_event_send(s_setBtn[s_bStep % SEC_COUNT], LV_EVENT_CLICKED, nullptr);
         return;
     }
-    if (!s_benchOld) g_uiBusyMs = millis();        // dokunma yok: sat.cpp bekletmesi elle
-    // Üçgen dalga: her evre baştan sona iner ve geri çıkar (aynı yol, aynı hız)
-    const int32_t range = lv_obj_get_scroll_top(setTab) + lv_obj_get_scroll_bottom(setTab);
-    const int32_t half = BENCH_PHASE_MS / 2, x = (int32_t)el < half ? (int32_t)el : BENCH_PHASE_MS - (int32_t)el;
-    lv_obj_scroll_to_y(setTab, (lv_coord_t)(range * x / half), LV_ANIM_OFF);
+    drv->monitor_cb = s_bPrevMon;
+    s_benchRun = s_bWait = false;
+    setSelect(SEC_STATION);
+    lv_tabview_set_act(s_tabview, TAB_SAAT, LV_ANIM_OFF);
+    updateHdrClock(time(nullptr));
+    Serial.println("[BENCH] bitti");
+    lv_timer_del(t);
 }
 #endif
 
@@ -4447,9 +4447,6 @@ static void uiTick(lv_timer_t *) {
     static uint32_t lastWxVer = 0xFFFFFFFF;
     static time_t   lastWxMin = 0;
 
-#if SCROLL_BENCH
-    const uint32_t benchUs = micros(), benchDx = s_dxLastBuild;
-#endif
     const bool scrolling = setScrolling();   // madde 46: kaydırırken ağır işler ertelenir, bitince yapılır
 
     // Web'den ya da portaldan ayar değişti: alanları ve gezinmeyi tazele
@@ -4489,10 +4486,6 @@ static void uiTick(lv_timer_t *) {
         lastWxMin = now / 60;
         updateWeather();
     }
-    if (!scrolling && g_wifiListVersion != s_wlVerSeen) {
-        s_wlVerSeen = g_wifiListVersion;
-        rebuildWifiList();
-    }
     swTick();                            // madde 43: "Ağları tara" penceresi
     if (!scrolling) pollSpots();         // DX tablosu: sekme kapalıyken de kurulur, onlarca ms sürebilir
     otaUiTick();                         // madde 38: güncelleme penceresi
@@ -4510,12 +4503,6 @@ static void uiTick(lv_timer_t *) {
     if (!scrolling) contestUiTick(now);  // takvim: flash önbelleği (adım adım) + yıldız hatırlatması
     catTick();                           // CAT: DX satırı (telsiz frekansı/mod + segment)
     nfTick();                            // bildirim şeridi
-#if SCROLL_BENCH
-    if (s_benchRun) {
-        s_bs.tickMax = LV_MAX(s_bs.tickMax, (uint32_t)(micros() - benchUs));
-        if (s_dxLastBuild != benchDx) s_bs.dxN++;
-    }
-#endif
 }
 
 lv_obj_t *uiCreate() {
@@ -4552,7 +4539,7 @@ lv_obj_t *uiCreate() {
     // sayı/sembol ("1#") ve NUMBER modu LVGL'in varsayılanı kalır. 4 satır x
     // ~57 px = 230 px: sekmenin üst 144 px'i (başlık + metin kutusu) açık kalır.
     s_kb = lv_keyboard_create(lv_layer_top());
-    lv_obj_set_size(s_kb, 800, 230);
+    lv_obj_set_size(s_kb, 800, KB_H);
     lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_text_font(s_kb, &font_tr_20, 0);
     lv_obj_set_style_text_font(s_kb, &font_tr_20, LV_PART_ITEMS);   // ç ğ ı İ ö ş ü + simgeler
@@ -4567,10 +4554,8 @@ lv_obj_t *uiCreate() {
     fillSettingsFields();                    // parlaklık örtüsü de burada uygulanır
     clkShowView(settingsGet().clockView);
     s_setVerSeen = g_settingsVersion;
-    updateSettingsTab();
     updateHeader();
     updateSolar();
-    rebuildWifiList();
     scrHookTouch();                          // ekran koruyucu: ilk dokunuşu yut
     lv_timer_create(uiTick, 250, nullptr);
 #if SCROLL_BENCH

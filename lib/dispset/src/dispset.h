@@ -92,3 +92,9 @@ struct ScrollHold {
 };
 void shMark(ScrollHold &h, uint32_t nowMs);                  // kaydırma olayı
 bool shActive(ScrollHold &h, uint32_t nowMs, bool held);     // held: sayfa hâlâ parmakta
+
+// AYARLAR'da ekran klavyesi açılınca bölümün yukarı kaydırılacağı miktar (px, >= 0).
+// taTop/taH: metin kutusunun bölüm içindeki üst kenarı ve boyu, visH: klavyenin
+// üstünde kalan yükseklik. Kutu görünüyorsa 0; değilse başlığıyla en üste gelir.
+#define SET_KB_TITLE 30                  // kutunun başlık etiketi + pay
+int setKbShift(int taTop, int taH, int visH);

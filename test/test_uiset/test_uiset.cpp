@@ -297,6 +297,18 @@ static void test_kaydirma_ertelemesi() {
     TEST_ASSERT_TRUE(shActive(h, 0x00000010u, false));
 }
 
+// Madde 46c: klavye açılınca AYARLAR bölümü ne kadar yukarı kayar
+static void test_klavye_kaydirmasi() {
+    TEST_ASSERT_EQUAL(0, setKbShift(50, 44, 140));               // ilk satır zaten görünür
+    TEST_ASSERT_EQUAL(0, setKbShift(96, 44, 140));               // tam sığıyor
+    TEST_ASSERT_EQUAL(67, setKbShift(97, 44, 140));              // 1 px taşıyor: başlığıyla en üste
+    for (int top = 0; top <= 366 - 44; top++) {                  // bölümün her yerinde kutu görünür kalır
+        const int y = top - setKbShift(top, 44, 140);
+        TEST_ASSERT_TRUE(y >= 0 && y + 44 <= 140);
+    }
+    TEST_ASSERT_EQUAL(0, setKbShift(20, 44, 40));                // çok az yer: aşağı itmez
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_harita_yapisi);
@@ -317,6 +329,7 @@ static int runAll() {
     RUN_TEST(test_gecikmeli_kayit);
     RUN_TEST(test_sekme_tazeleme);
     RUN_TEST(test_kaydirma_ertelemesi);
+    RUN_TEST(test_klavye_kaydirmasi);
     return UNITY_END();
 }
 

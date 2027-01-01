@@ -107,3 +107,8 @@ uint8_t hdrClockMode(bool onClockTab, uint8_t clockView) {
         default:        return HDR_CLK_HIDDEN;  // iki saat ekranda
     }
 }
+
+int setKbShift(int taTop, int taH, int visH) {
+    if (taTop + taH <= visH || taTop <= SET_KB_TITLE) return 0;
+    return taTop - SET_KB_TITLE;
+}
