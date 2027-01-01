@@ -4,6 +4,7 @@
 // =====================================================================
 #include "net.h"
 #include "app_state.h"
+#include "qth.h"
 #include "config.h"
 #include "pano_parse.h"
 #include "wifi_store.h"
@@ -101,7 +102,7 @@ static void runPortal() {
 
     WiFiManager wm;
     WiFiManagerParameter pCall ("call",  "Çağrı işareti",       s.callsign,     sizeof(s.callsign) - 1);
-    WiFiManagerParameter pLoc  ("loc",   "Maidenhead lokatör",  s.locator,      sizeof(s.locator) - 1);
+    WiFiManagerParameter pLoc  ("loc",   "Ev lokatörü",  s.homeLoc,      sizeof(s.homeLoc) - 1);
     WiFiManagerParameter pHost ("chost", "DX cluster sunucusu", s.clusterHost,  sizeof(s.clusterHost) - 1);
     WiFiManagerParameter pPort ("cport", "DX cluster portu",    portStr,        6);
     WiFiManagerParameter pLogin("clog",  "Cluster girişi (çağrı)", s.clusterLogin, sizeof(s.clusterLogin) - 1);
@@ -130,14 +131,18 @@ static void runPortal() {
     strlcpy(up, pCall.getValue(), sizeof(up));
     for (char *c = up; *c; ++c) *c = toupper((unsigned char)*c);
     if (callValid(up))             strlcpy(ns.callsign,    up,                sizeof(ns.callsign));
-    if (locValid(pLoc.getValue())) strlcpy(ns.locator,     pLoc.getValue(),   sizeof(ns.locator));
+    if (locValid(pLoc.getValue())) {
+        char hl[QTH_LEN];
+        strlcpy(hl, pLoc.getValue(), sizeof(hl));
+        for (char *c = hl; *c; ++c) *c = toupper((unsigned char)*c);
+        qthSetHome(ns.locator, ns.homeLoc, hl);
+    }
     if (hostValid(pHost.getValue())) strlcpy(ns.clusterHost, pHost.getValue(), sizeof(ns.clusterHost));
     int port = atoi(pPort.getValue());
     if (port > 0 && port < 65536)  ns.clusterPort = (uint16_t)port;
     strlcpy(up, pLogin.getValue(), sizeof(up));
     for (char *c = up; *c; ++c) *c = toupper((unsigned char)*c);
     if (callValid(up))             strlcpy(ns.clusterLogin, up,               sizeof(ns.clusterLogin));
-    for (char *c = ns.locator; *c; ++c) *c = toupper((unsigned char)*c);
     settingsApply(ns);
     g_clusterReconnectRequested = true;
 

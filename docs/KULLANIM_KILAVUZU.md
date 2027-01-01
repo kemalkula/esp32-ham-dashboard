@@ -301,6 +301,19 @@ Yazı girilen kutulara dokununca **Türkçe Q klavye** açılır. Kutu klavyenin
 
 ---
 
+### Sahada: konumu telefondan alma
+
+Evden uzaktayken panonun lokatörünü telefonunuzun konumuyla güncelleyebilirsiniz. Telefona uygulama kurmak gerekmez.
+
+1. Panoyu ve telefonu aynı ağa bağlayın. Panoyu telefonun paylaştığı internete bağlamak da olur.
+2. AYARLAR → İstasyon'da **Telefondan al** düğmesine basın. Ekrana kare kod gelir.
+3. Kodu telefonun kamerasıyla okutup bağlantıyı açın, **Konumumu al**'a basın ve konum izni verin.
+4. Açılan pano sayfasında **Panoya gönder**'e basın.
+
+Üst çubukta yeni lokatör turuncu renkte ve **SAHADA** yazısıyla görünür (yer darsa yalnız turuncu lokatör). Hava durumu, uydu geçişleri, APRS çevresi, DX yönleri ve gün doğumu yeni konuma göre yenilenir. Ev lokatörünüz değişmez; eve gelince **Eve dön** düğmesine basın. Pano kapanıp açılsa da sahada kalır.
+
+Kare kod 5 dakika ve tek kullanım için geçerlidir. Konumunuz yalnız panonuza gider. Pano konumun kendisini değil, ondan hesaplanan 6 karakterli lokatörü saklar; bu yüzden uzaklıklar birkaç kilometre farklı çıkabilir.
+
 ### Çevredeki Wi-Fi ağını ekleme
 
 1. AYARLAR → **Wi-Fi** → **Ağları tara**. Birkaç saniye içinde ağlar, sinyali en güçlü olan üstte listelenir (en çok 20).

@@ -45,6 +45,7 @@
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include "phone_loc.h"
+#include "qth.h"
 #include <esp_heap_caps.h>
 
 #ifndef WEB_PASS
@@ -106,6 +107,13 @@ static bool webAuthRequiredForDanger() {
         return false;
     }
     return checkAuth();
+}
+
+// Etkin konumun eve uzaklığı (km, lokatör karelerinin merkezleri arası)
+static int homeKm(const Settings &s) {
+    double a, b, c, d;
+    if (!locToLatLon(s.homeLoc, a, b) || !locToLatLon(s.locator, c, d)) return 0;
+    return (int)(gcDistanceKm(a, b, c, d) + 0.5);
 }
 
 static String argStr(const char *name) { return s_srv->hasArg(name) ? s_srv->arg(name) : String(); }
@@ -170,6 +178,8 @@ static void hState() {
     jwObjOpen(w);
     jwKStr(w, "call", s.callsign);
     jwKStr(w, "loc", s.locator);
+    jwKBool(w, "field", qthIsField(s.locator, s.homeLoc));
+    jwKInt(w, "homeKm", homeKm(s));
     jwKNum(w, "lat", lat, 4);
     jwKNum(w, "lon", lon, 4);
     jwKInt(w, "epoch", (long)time(nullptr));
@@ -553,7 +563,7 @@ static void hBandplan() {
 // ---------------------------------------------------------------------
 static void putSettings(JsonW &w, const Settings &s) {
     jwKStr(w, "call", s.callsign);
-    jwKStr(w, "loc", s.locator);
+    jwKStr(w, "loc", s.homeLoc);
     jwKStr(w, "chost", s.clusterHost);
     jwKInt(w, "cport", s.clusterPort);
     jwKStr(w, "clog", s.clusterLogin);
@@ -717,7 +727,7 @@ static const char *applyField(Settings &s, const SetField &f, String v) {
     } else if (!strcmp(k, "loc")) {
         v.trim(); v.toUpperCase();
         if (!locValid(v.c_str())) return "geçersiz (4 ya da 6 karakter, ör. KN40GX)";
-        strlcpy(s.locator, v.c_str(), sizeof(s.locator));
+        qthSetHome(s.locator, s.homeLoc, v.c_str());      // form ve yedek: ev lokatörü
     } else if (!strcmp(k, "chost")) {
         v.trim();
         if (!hostValid(v.c_str())) return "geçersiz (3-63 karakter: harf, rakam, . -)";
@@ -904,7 +914,7 @@ static void putBackup(JsonW &w, const Settings &s) {
     jwKInt(w, "ver", BACKUP_VER);
     jwKInt(w, "saved", g_timeSynced ? (long)time(nullptr) : 0);   // bilgi; geri yüklemede okunmaz
     jwKStr(w, "call", s.callsign);
-    jwKStr(w, "loc", s.locator);
+    jwKStr(w, "loc", s.homeLoc);
     jwKStr(w, "chost", s.clusterHost);
     jwKInt(w, "cport", s.clusterPort);
     jwKStr(w, "clog", s.clusterLogin);
@@ -1459,11 +1469,25 @@ static void hPhonePost() {
     Serial.printf("[KONUM] Telefondan istek: sonuc %u\n", (unsigned)r);   // konum loga yazılmaz
     if (r == PL_BAD_DATA) { sendErr(400, "Konum verisi geçersiz"); return; }
     if (r != PL_OK) { sendErr(403, "Kod geçersiz ya da süresi doldu. Panoda yeni kare kod aç."); return; }
+    Settings s = settingsGet();
     JsonW w;
     jwInit(w, s_json, JSON_CAP);
     jwObjOpen(w);
     jwKBool(w, "ok", true);
     jwKStr(w, "loc", loc);
+    jwKBool(w, "field", qthIsField(s.locator, s.homeLoc));
+    jwKInt(w, "homeKm", homeKm(s));
+    jwObjClose(w);
+    sendJson(w);
+}
+
+static void hGoHome() {
+    if (!checkAuth()) return;
+    settingsSetActiveLoc("");
+    JsonW w;
+    jwInit(w, s_json, JSON_CAP);
+    jwObjOpen(w);
+    jwKBool(w, "ok", true);
     jwObjClose(w);
     sendJson(w);
 }
@@ -1499,6 +1523,7 @@ static void setupRoutes() {
     s_srv->on("/api/ota", HTTP_POST, hOtaDone, hOtaUpload);  // madde 38: şifre boşken 403
     s_srv->on("/konum", HTTP_GET, hPhonePage);
     s_srv->on("/api/konum", HTTP_POST, hPhonePost);          // tek kullanımlık kodla
+    s_srv->on("/api/konum/ev", HTTP_POST, hGoHome);          // eve dön (şifre doluysa yetkili)
     s_srv->onNotFound(hNotFound);
     static const char *hdrs[] = {"Authorization", "If-None-Match"};
     s_srv->collectHeaders(hdrs, 2);

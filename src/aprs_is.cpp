@@ -166,8 +166,24 @@ static void handlePacket(const AprsPacket &p, const Settings &s, double myLat, d
 static void aprsTask(void *) {
     WiFiClient c;
     uint32_t backoff = 10000;
+    char tabLoc[sizeof(Settings::locator)] = "";     // tablodaki uzaklıkların ait olduğu lokatör
+    // Bağlantı hatası beklemesi: APRS kapanınca ya da konum değişince biter
+    auto waitBackoff = [&](const char *loc) {
+        for (uint32_t w = 0; w < backoff; w += 1000) {
+            Settings q = settingsGet();
+            if (!q.aprsOn || strcmp(q.locator, loc)) break;
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    };
     for (;;) {
         Settings s = settingsGet();
+        if (strcmp(tabLoc, s.locator)) {             // madde 48: bağlı değilken de eski uzaklıklar kalmasın
+            strlcpy(tabLoc, s.locator, sizeof(tabLoc));
+            xSemaphoreTake(g_dataMutex, portMAX_DELAY);
+            aprsTableInit(s_view->tab);
+            g_aprsVersion = g_aprsVersion + 1;
+            xSemaphoreGive(g_dataMutex);
+        }
         if (!s.aprsOn) {
             if (s_view->state != AIS_OFF) setState(AIS_OFF, "");
             vTaskDelay(pdMS_TO_TICKS(1000));
@@ -191,7 +207,7 @@ static void aprsTask(void *) {
             snprintf(e, sizeof(e), "Bağlanılamadı, %u sn sonra", (unsigned)(backoff / 1000));
             setState(AIS_ERROR, e);
             Serial.printf("[APRS] baglanti HATA, %u sn sonra\n", (unsigned)(backoff / 1000));
-            for (uint32_t w = 0; w < backoff && settingsGet().aprsOn; w += 1000) vTaskDelay(pdMS_TO_TICKS(1000));
+            waitBackoff(s.locator);
             backoff = backoff * 2 > 300000 ? 300000 : backoff * 2;
             continue;
         }
@@ -278,7 +294,7 @@ static void aprsTask(void *) {
         if (!online) {
             setState(AIS_ERROR, "Giriş doğrulanamadı");
             // 1 sn dilimlerle bekle: bu sırada APRS kapatılırsa hemen çık
-            for (uint32_t w = 0; w < backoff && settingsGet().aprsOn; w += 1000) vTaskDelay(pdMS_TO_TICKS(1000));
+            waitBackoff(s.locator);
             backoff = backoff * 2 > 300000 ? 300000 : backoff * 2;
         } else {
             vTaskDelay(pdMS_TO_TICKS(2000));

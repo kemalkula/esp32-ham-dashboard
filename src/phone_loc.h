@@ -1,6 +1,5 @@
 #pragma once
-//  phone_loc.h — Telefondan konum (madde 48, DENEME): oturum ve sonuç, görevler arası
-//  DENEME AŞAMASI: gelen konum yalnız ekranda gösterilir, lokatör DEĞİŞMEZ.
+//  phone_loc.h — Telefondan konum (madde 48): oturum ve sonuç, görevler arası
 #include <stdint.h>
 #include <stddef.h>
 #include "phoneloc.h"

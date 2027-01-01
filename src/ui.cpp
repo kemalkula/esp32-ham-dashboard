@@ -31,6 +31,7 @@
 #include "aprs_is.h"
 #include "aprsmap.h"
 #include "phone_loc.h"
+#include "qth.h"
 #include "contest_cal.h"
 #include "cat.h"
 #include "reset_log.h"
@@ -2890,7 +2891,7 @@ static void fillSettingsFields() {
     snprintf(pport, sizeof(pport), "%u", s_prev.clusterPort);
     bool f = !s_filled;
     taSync(taCall, s.callsign, s_prev.callsign, f);
-    taSync(taLoc, s.locator, s_prev.locator, f);
+    taSync(taLoc, s.homeLoc, s_prev.homeLoc, f);
     taSync(taHost, s.clusterHost, s_prev.clusterHost, f);
     taSync(taPort, port, pport, f);
     taSync(taLogin, s.clusterLogin, s_prev.clusterLogin, f);
@@ -2954,7 +2955,7 @@ static void onSaveSettings(lv_event_t *) {
     if (!hostValid(host)) { fieldErr(taHost, "Cluster sunucusu geçersiz: 3-63 karakter, harf, rakam, . -"); return; }
     if (port < 1 || port > 65535) { fieldErr(taPort, "Port geçersiz: 1-65535 arası olmalı"); return; }
     strlcpy(s.callsign, call, sizeof(s.callsign));
-    strlcpy(s.locator, loc, sizeof(s.locator));
+    qthSetHome(s.locator, s.homeLoc, loc);
     strlcpy(s.opName, name, sizeof(s.opName));
     strlcpy(s.opEmail, mail, sizeof(s.opEmail));
     strlcpy(s.clusterHost, host, sizeof(s.clusterHost));
@@ -3836,15 +3837,31 @@ static lv_obj_t *mkInfo(lv_obj_t *p, lv_coord_t x, lv_coord_t y, lv_coord_t w, l
     return l;
 }
 
-// ---- Telefondan konum (madde 48, DENEME): kare kod penceresi ----
-static lv_obj_t *s_plBox = nullptr, *s_plInfo = nullptr;
+// ---- Telefondan konum (madde 48): etkin konum satırı, kare kod penceresi ----
+static lv_obj_t *s_plBox = nullptr, *s_plInfo = nullptr, *s_plNow = nullptr, *s_plHome = nullptr;
 static uint32_t  s_plSeq = 0;
 static bool      s_plDone = false;
 
+static int plHomeKm(const Settings &s) {
+    double a, b, c, d;
+    if (!locToLatLon(s.homeLoc, a, b) || !locToLatLon(s.locator, c, d)) return 0;
+    return (int)(gcDistanceKm(a, b, c, d) + 0.5);
+}
+static void plShowNow() {
+    Settings s = settingsGet();
+    char b[64];
+    bool f = qthIsField(s.locator, s.homeLoc);
+    if (f) snprintf(b, sizeof(b), "Sahada: %s, evden %d km", s.locator, plHomeKm(s));
+    else strlcpy(b, "Şu an evdesin", sizeof(b));
+    if (strcmp(lv_label_get_text(s_plNow), b)) lv_label_set_text(s_plNow, b);
+    if (f) lv_obj_clear_flag(s_plHome, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(s_plHome, LV_OBJ_FLAG_HIDDEN);
+}
+static void onPlHome(lv_event_t *) { settingsSetActiveLoc(""); plShowNow(); }
 static void onPlClose(lv_event_t *) { lv_obj_del_async(s_plBox); s_plBox = s_plInfo = nullptr; phoneLocCancel(); }
 
 static void onPhoneLoc(lv_event_t *) {
     if (s_plBox) return;
+    kbHide();
     bool net = WiFi.status() == WL_CONNECTED;
     s_plBox = lv_obj_create(lv_layer_top());
     lv_obj_set_size(s_plBox, 720, 400);
@@ -3876,6 +3893,8 @@ static void onPhoneLoc(lv_event_t *) {
 }
 
 static void plTick() {                                         // uiTick'ten
+    static uint32_t setSeen = 0xFFFFFFFF;
+    if (s_plNow && g_settingsVersion != setSeen) { setSeen = g_settingsVersion; plShowNow(); }
     if (!s_plBox || s_plDone) return;
     PhoneLocView v;
     phoneLocView(v);
@@ -3883,7 +3902,13 @@ static void plTick() {                                         // uiTick'ten
     if (v.seq != s_plSeq) {
         char loc[12];
         latLonToLoc(v.lat, v.lon, loc);
-        snprintf(b, sizeof(b), "Alındı: %s\nDoğruluk yaklaşık %u m\nDeneme: kayıtlı lokatör değişmedi.", loc, (unsigned)v.accM);
+        Settings s = settingsGet();
+        if (qthIsField(s.locator, s.homeLoc)) snprintf(b, sizeof(b), "Konum güncellendi: %s\nEvden %d km", loc, plHomeKm(s));
+        else snprintf(b, sizeof(b), "Konum güncellendi: %s\nEvdesin", loc);
+        if (v.accM > 1000) {                                   // Android "yaklaşık konum" izni
+            size_t k = strlen(b);
+            snprintf(b + k, sizeof(b) - k, "\nKaba konum (%u km): telefonda tam konum izni ver.", (unsigned)((v.accM + 500) / 1000));
+        }
         s_plDone = true;
     } else if (!v.live) {
         strlcpy(b, "Kodun süresi doldu ya da iptal oldu. Kapatıp yeniden aç.", sizeof(b));
@@ -3896,10 +3921,13 @@ static void plTick() {                                         // uiTick'ten
 static void buildSecStation(lv_obj_t *sec) {
     lv_obj_t *p = mkSection(sec, 0, 170, "İstasyon ve operatör");
     taCall   = mkTa(p, 0,   24, 170, "Çağrı işareti", 15, LV_KEYBOARD_MODE_TEXT_UPPER);
-    taLoc    = mkTa(p, 180, 24, 120, "Lokatör", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
+    taLoc    = mkTa(p, 180, 24, 120, "Ev lokatörü", 6, LV_KEYBOARD_MODE_TEXT_UPPER);
     lv_textarea_set_accepted_chars(taCall, TRKB_ACCEPT_CALL);   // Türkçe harf girilemez
     lv_textarea_set_accepted_chars(taLoc, TRKB_ACCEPT_LOC);
-    mkBtn(p, 314, 46, 298, 44, "Telefondan al (deneme)", onPhoneLoc, lv_color_hex(0x1D5D8C));
+    s_plNow = mkInfo(p, 314, 22, 298, 22, COL_TEXT);
+    mkBtn(p, 314, 46, 180, 44, "Telefondan al", onPhoneLoc, lv_color_hex(0x1D5D8C));
+    s_plHome = mkBtn(p, 502, 46, 110, 44, "Eve dön", onPlHome, lv_color_hex(0x37474F));
+    plShowNow();
     taOpName = mkTa(p, 0,   90, 290, "Ad Soyad (açılış ekranı)", OP_NAME_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
     taOpMail = mkTa(p, 300, 90, 312, "E-posta (açılış ekranı)", OP_EMAIL_MAX, LV_KEYBOARD_MODE_TEXT_LOWER);
 
@@ -4171,11 +4199,11 @@ static void updateSysInfo() {
     char buf[256];
     snprintf(buf, sizeof(buf),
              "Çağrı işareti: %s\n"
-             "Lokatör: %s\n"
+             "Lokatör: %s%s\n"
              "Cluster: %s:%u\n"
              "Cluster girişi: %s\n"
              "Cluster durumu: %s",
-             s.callsign, s.locator, s.clusterHost, s.clusterPort, s.clusterLogin,
+             s.callsign, s.locator, qthIsField(s.locator, s.homeLoc) ? " (sahada)" : "", s.clusterHost, s.clusterPort, s.clusterLogin,
              csTxt[g_clusterState < 6 ? g_clusterState : 0]);
     lblSet(setInfo, buf);
     snprintf(buf, sizeof(buf),
@@ -4245,7 +4273,16 @@ static void updateHeader() {
     char buf[160];
 
     // Başlık: çağrı (28 px) + lokatör (20 px, taban çizgisi hizalı)
-    hdrSetCallLoc(s.callsign, s.locator);
+    bool field = qthIsField(s.locator, s.homeLoc);          // madde 48: sahadayken turuncu + "SAHADA"
+    char hl[24];
+    snprintf(hl, sizeof(hl), field ? "%s SAHADA" : "%s", s.locator);
+    if (field && hdrTextW(s.callsign, &font_tr_28) + 10 + hdrTextW(hl, &font_tr_20) > hdrLeftBudget()) strlcpy(hl, s.locator, sizeof(hl));
+    static int8_t fieldSeen = -1;
+    if (fieldSeen != (int8_t)field) {
+        fieldSeen = field;
+        lv_obj_set_style_text_color(hdrLoc, field ? lv_color_hex(0xFFB74D) : COL_ACCENT, 0);
+    }
+    hdrSetCallLoc(s.callsign, hl);
 
     const char *wcol = g_wifiState == WS_CONNECTED ? "2E9E44" : (g_wifiState == WS_PORTAL ? "C99A06" : "C62828");
     const char *ccol = g_clusterState == CL_ONLINE ? "2E9E44" : (g_clusterState == CL_ERROR ? "C62828" : "C99A06");
@@ -4520,6 +4557,7 @@ static void uiTick(lv_timer_t *) {
             anShowControls(s.autoNavOn, s.autoNavSec);
             anApply(s.autoNavOn, s.autoNavSec);
             refreshStationPos();
+            s_dxDirty = true;            // yön/mesafe yeni lokatöre göre
             extShowControls(s);
         }
         if (s_gmEver) gmPlaceDot(gmMe, s_myLat, s_myLon);   // lokatör değişmiş olabilir

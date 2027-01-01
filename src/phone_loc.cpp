@@ -3,6 +3,7 @@
 #include <esp_random.h>
 #include "phone_loc.h"
 #include "hamcalc.h"
+#include "app_state.h"
 
 static SemaphoreHandle_t s_mx = xSemaphoreCreateMutex();
 static PlSession s_ses = {};
@@ -29,8 +30,9 @@ PlResult phoneLocSubmit(const char *tok, const char *lat, const char *lon, const
     uint32_t ac;
     PlResult r = plSubmit(s_ses, millis(), tok, lat, lon, acc, la, lo, ac);
     if (r == PL_OK) {
-        s_lat = la; s_lon = lo; s_acc = ac; s_seq++;
         latLonToLoc(la, lo, locOut);
+        settingsSetActiveLoc(locOut);        // önce konum, sonra sonuç: pencere eski değeri okumasın
+        s_lat = la; s_lon = lo; s_acc = ac; s_seq++;
     }
     return r;
 }
@@ -53,6 +55,6 @@ if(!q.get("t")){b.disabled=true;k.textContent="Konum gelmedi. Panodaki kare kodu
 else k.textContent="Enlem "+q.get("la")+", boylam "+q.get("lo")+" (yaklaşık "+q.get("ac")+" m)";
 b.onclick=async function(){b.disabled=true;d.textContent="Gönderiliyor…";try{
 var r=await fetch("/api/konum",{method:"POST",body:new URLSearchParams({tok:q.get("t"),lat:q.get("la"),lon:q.get("lo"),acc:q.get("ac")})}),j=await r.json();
-if(r.ok)d.textContent="Tamam. Pano konumu aldı: "+j.loc+". Bu sayfayı kapatabilirsin.";
+if(r.ok)d.textContent="Tamam. Pano "+j.loc+" konumuna geçti"+(j.field?" (evden "+j.homeKm+" km)":" (evdesin)")+". Bu sayfayı kapatabilirsin.";
 else{d.textContent=j.error;b.disabled=r.status!=400}}catch(e){d.textContent="Gönderilemedi. Yeniden dene.";b.disabled=false}}
 </script></body></html>)HTML";

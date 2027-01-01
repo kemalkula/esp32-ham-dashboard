@@ -2,6 +2,7 @@
 #include <unity.h>
 #include <string.h>
 #include "phoneloc.h"
+#include "qth.h"
 static PlSession s; static double la, lo; static uint32_t ac;
 static const uint8_t RND[PL_TOK_LEN] = {0, 1, 2, 3, 4, 31, 32, 63, 255, 128};
 void setUp() { plStart(s, RND, 1000); la = lo = 0; ac = 0; }
@@ -46,4 +47,30 @@ static void tUrl() {
     TEST_ASSERT_TRUE(plUrl(s, "192.168.100.126", u, sizeof(u)));
     TEST_ASSERT_NOT_NULL(strstr(u, "/konum/#h=192.168.100.126&t=")); TEST_ASSERT_FALSE(plUrl(s, "1.1.1.1", k, sizeof(k)));
 }
-int main() { UNITY_BEGIN(); RUN_TEST(tDogru); RUN_TEST(tKod); RUN_TEST(tDenemeSiniri); RUN_TEST(tSure); RUN_TEST(tVeri); RUN_TEST(tUrl); return UNITY_END(); }
+static void tEvSaha() {
+    char a[QTH_LEN] = "KN40GX", h[QTH_LEN] = "KN40GX";
+    TEST_ASSERT_FALSE(qthIsField(a, h)); TEST_ASSERT_EQUAL_STRING("", qthFieldToSave(a, h));
+    qthSetHome(a, h, "KN41AA"); TEST_ASSERT_EQUAL_STRING("KN41AA", a); TEST_ASSERT_EQUAL_STRING("KN41AA", h);   // evde: ikisi de değişir
+    qthSetActive(a, h, "KN50PO"); TEST_ASSERT_TRUE(qthIsField(a, h)); TEST_ASSERT_EQUAL_STRING("KN50PO", qthFieldToSave(a, h));
+    qthSetHome(a, h, "KN40GX"); TEST_ASSERT_EQUAL_STRING("KN50PO", a); TEST_ASSERT_EQUAL_STRING("KN40GX", h);   // sahada: saha korunur
+    qthSetActive(a, h, ""); TEST_ASSERT_EQUAL_STRING("KN40GX", a); TEST_ASSERT_FALSE(qthIsField(a, h));
+    qthSetActive(a, h, "KN50PO"); qthSetActive(a, h, "KN40GX"); TEST_ASSERT_FALSE(qthIsField(a, h));            // eve fiilen dönüldü
+    qthSetHome(a, h, "KN40"); qthSetActive(a, h, "KN40GX"); TEST_ASSERT_FALSE(qthIsField(a, h));              // 4 karakterli ev
+    qthSetActive(a, h, "KN50PO"); TEST_ASSERT_TRUE(qthIsField(a, h));
+    qthSetActive(a, h, "UZUNLOKATOR"); TEST_ASSERT_EQUAL_UINT32(QTH_LEN - 1, strlen(a));
+}
+// Yeni kare kod eskisini geçersiz kılar; sınırın altındaki yanlışlar doğru kodu engellemez; hatada çıktı değişmez
+static void tYenidenKod() {
+    char old[PL_TOK_LEN + 1]; strcpy(old, s.tok);
+    for (int i = 0; i < PL_MAX_TRIES - 1; i++) TEST_ASSERT_EQUAL(PL_BAD_TOKEN, sub("YANLISKODU"));
+    uint8_t r2[PL_TOK_LEN]; memset(r2, 7, sizeof(r2)); plStart(s, r2, 1500);
+    TEST_ASSERT_EQUAL(PL_BAD_TOKEN, sub(old));
+    for (int i = 0; i < PL_MAX_TRIES - 2; i++) TEST_ASSERT_EQUAL(PL_BAD_TOKEN, sub("YANLISKODU"));   // sayaç sıfırlandı
+    char t[PL_TOK_LEN + 1]; strcpy(t, s.tok);
+    TEST_ASSERT_EQUAL(PL_BAD_DATA, sub(t, "40.61", "31.28", "x"));
+    TEST_ASSERT_EQUAL_DOUBLE(0, la); TEST_ASSERT_EQUAL_DOUBLE(0, lo); TEST_ASSERT_EQUAL_UINT32(0, ac);
+    TEST_ASSERT_EQUAL(PL_OK, sub(t));
+    plStart(s, RND, 1000); strcpy(t, s.tok); plStop(s);          // pencere kapandı
+    TEST_ASSERT_EQUAL(PL_NO_SESSION, sub(t)); TEST_ASSERT_EQUAL(PL_NO_SESSION, sub(""));
+}
+int main() { UNITY_BEGIN(); RUN_TEST(tDogru); RUN_TEST(tKod); RUN_TEST(tDenemeSiniri); RUN_TEST(tSure); RUN_TEST(tVeri); RUN_TEST(tUrl); RUN_TEST(tEvSaha); RUN_TEST(tYenidenKod); return UNITY_END(); }

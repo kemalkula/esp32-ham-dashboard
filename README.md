@@ -180,6 +180,8 @@ telsiz-panosu/
 ├─ lib/bandplan/           IARU R1 bant planı tablosu (const), frekans->segment arama, kısa satırlar (bpTicker*, ekranda artık kullanılmıyor)
 ├─ lib/hamcalc/            lokatör <-> enlem/boylam, büyük daire yön/mesafe, gün doğumu/batımı (NOAA), gray line
 ├─ lib/ctydb/              cty.dat önek tablosu (üretilmiş, flash'ta) ve çağrı -> ülke arama
+├─ lib/phoneloc/           telefondan konum: tek kullanımlık kod, veri denetimi; ev/saha lokatörü (qth.h)
+├─ docs/pages/konum/       telefonun açtığı HTTPS sayfa (GitHub Pages, `gh-pages` dalından yayında)
 ├─ lib/spotgeo/            spot -> ülke + konum (yorumdaki lokatör öncelikli) + yön/mesafe
 ├─ lib/dxfilter/           DX filtreleri: bant VE çağrı alt dizesi VE mod (HEPSİ/CW/SSB/DİJİTAL/FT8)
 ├─ lib/wifilist/           kayıtlı Wi-Fi listesi (en çok 10), doğrulama, bağlanma sırası planı, tarama listesi, ekranda gösterilen ad
@@ -304,6 +306,7 @@ Görev yerleşimi: LVGL, Arduino `loop()` içinde çekirdek 1'de ve özyinelemel
 | Ayar | NVS anahtarı | Varsayılan | Nerede |
 |---|---|---|---|
 | Çağrı işareti, lokatör, cluster sunucu/port/giriş | mevcut anahtarlar | `config.h` | AYARLAR → İstasyon (klavye), web, portal. Çağrı ve cluster girişi 3-15 karakter, yalnız ASCII A-Z 0-9 / -; lokatör 4 ya da 6 karakter; sunucu 3-63 karakter harf/rakam/. - (Türkçe harf her üç yerde de reddedilir, ekran klavyesi bu kutulara zaten yazdırmaz); cluster değişirse yeniden bağlanır |
+| Saha lokatörü (telefondan konum) | `floc` | boş (evde) | AYARLAR → İstasyon → Telefondan al / Eve dön; web Ayarlar → Eve dön. `loc` ev lokatörüdür; yedeğe yalnız o girer |
 | Otomatik gezinme açık/kapalı | `anOn` | **kapalı** | AYARLAR anahtarı, web |
 | Otomatik gezinme süresi | `anSec` | 20 sn (5-300) | AYARLAR kaydırıcısı (anahtar açıkken görünür), web |
 | Web şifresi | `wpass` | `WEB_PASS` | AYARLAR → Sistem → Web paneli, web |
@@ -1092,6 +1095,15 @@ Web denemelerini bilgisayarda ve telefonda yapın; tarayıcı geliştirici araç
 219. **Açılır liste:** Bildirim, takvim'de "Süre" listesini açıp başka bölüme dokunun → liste kapanır, ekranda asılı kalmaz.
 220. **Wi-Fi:** sağ üstte "n / 10"; 5'ten çok ağ varsa yalnız liste kayar. Ağ ekleme, silme ve "Ağları tara" ile ekleme listeye ve sayıya hemen yansır.
 221. **Ayarlar aynı:** bu sürümü yüklemeden önceki değerler (parlaklık, ekran koruyucu, uydu, APRS, bildirim, takvim, CAT, pil) yeni bölümlerde aynen görünür; her birini değiştirip yeniden başlatınca korunur. Dahili RAM en düşük değeri önceki sürümle (~118 KB) karşılaştırın.
+
+**Telefondan konum (madde 48, 2027-01-01)**
+
+222. **Al:** AYARLAR → İstasyon → "Telefondan al", kare kodu okut, konumu gönder → pencerede "Konum güncellendi", üst çubukta turuncu lokatör ve SAHADA.
+223. **Yenilenenler:** birkaç dakika içinde hava, uydu geçişleri, APRS listesi, DX yön/uzaklık ve gün doğumu yeni konuma göre.
+224. **Yeniden başlatma:** sahadayken kartı kapatıp açın → SAHADA kalır. Ev lokatörü kutusu değişmemiştir.
+225. **Eve dön:** cihazda düğme, web Ayarlar'da düğme → lokatör ev değerine döner, SAHADA kalkar.
+226. **Tek kullanım:** aynı telefon sayfasından ikinci kez gönderin ya da 5 dakika bekleyin → "Kod geçersiz ya da süresi doldu".
+227. **Yedek:** sahadayken alınan yedekte `loc` ev lokatörüdür.
 
 ## Yapılacaklar (kullanıcının seçtikleri, 2026-12-04)
 

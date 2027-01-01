@@ -86,7 +86,8 @@ label{display:block;margin:6px 0 2px;color:var(--dim)}.row{display:flex;flex-wra
 </section>
 <section id="set">
  <div class="card"><h3>İstasyon ve operatör</h3>
-  <div class="row"><div><label>Çağrı işareti</label><input id="s_call" size="10"></div><div><label>Lokatör</label><input id="s_loc" size="7"></div></div>
+  <div class="row"><div><label>Çağrı işareti</label><input id="s_call" size="10"></div><div><label>Ev lokatörü</label><input id="s_loc" size="7"></div></div>
+  <div class="row" id="fldBox" style="display:none"><div><span id="fldTxt"></span> <button id="goHome">Eve dön</button></div></div>
   <div class="row"><div><label>Ad Soyad (açılış ekranı, en çok 40 bayt)</label><input id="s_opname" size="26" maxlength="40"></div><div><label>E-posta (açılış ekranı, en çok 64 bayt)</label><input id="s_opmail" size="30" maxlength="64" autocomplete="email"></div></div>
   <div class="dim">Çağrı ve lokatör yalnız A-Z 0-9 / - (Türkçe harf olmaz); ad soyadda Türkçe harf kullanılabilir. Ad/e-posta açılış ekranında bir sonraki açılışta görünür.</div>
   <div class="row"><div><label>Cluster girişi</label><input id="s_clog" size="10"></div><div><label>Cluster sunucusu</label><input id="s_chost" size="22"></div><div><label>Port</label><input id="s_cport" size="6" type="number"></div></div>
@@ -223,7 +224,7 @@ function clkApply(){$('tU').classList.toggle('solo',clkView==1);$('tL').classLis
 async function clkTap(t){const nv=clkOnTap(clkView,t);try{const r=await fetch('/api/clockview',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({clockView:nv})});if(!r.ok)throw 0;clkView=nv;clkApply();tick()}catch(e){msg('Saat görünümü değiştirilemedi')}}
 $('tU').onclick=()=>clkTap(1);$('tL').onclick=()=>clkTap(2);
 async function loadState(){try{st=await get('/api/state');clockOff=st.epoch*1000-Date.now();tzOff=st.tzOffsetMin;tzS=st.tzShort||'Local';$('tzl').textContent=st.tzLabel;if(st.clockView!=null&&st.clockView!=clkView){clkView=st.clockView;clkApply()}
- $('hcall').textContent=st.call+'  '+st.loc;$('hst').textContent='Wi-Fi: '+st.wifi.stateText+(st.wifi.ssid?' ('+st.wifi.ssid+', '+st.wifi.rssi+' dBm)':'')+' · DXC: '+st.cluster.stateText+(st.screenOn===false?' · Ekran kapalı':'');if($('scr'))$('scr').textContent=st.screenOn?'açık':'kapalı (ekran koruyucu)';
+ $('hcall').textContent=st.call+'  '+st.loc+(st.field?'  SAHADA':'');$('fldBox').style.display=st.field?'':'none';$('fldTxt').textContent='Sahadasın: '+st.loc+', evden '+st.homeKm+' km.';$('hst').textContent='Wi-Fi: '+st.wifi.stateText+(st.wifi.ssid?' ('+st.wifi.ssid+', '+st.wifi.rssi+' dBm)':'')+' · DXC: '+st.cluster.stateText+(st.screenOn===false?' · Ekran kapalı':'');if($('scr'))$('scr').textContent=st.screenOn?'açık':'kapalı (ekran koruyucu)';
  const b=st.battery||{};const bt=b.enabled?(b.pct==null?'Pil: --':'Pil: %'+b.pct)+' ('+(b.mv/1000).toFixed(2)+' V, '+b.statusText+')':'';if(bt)$('hst').textContent+=' · '+bt;if($('batv'))$('batv').textContent=bt||'Ölçüm kapalı';
  $('sys').innerHTML='IP: '+esc(st.wifi.ip)+' · Çalışma: '+Math.floor(st.uptime/3600)+' sa '+Math.floor(st.uptime%3600/60)+' dk<br>Boş dahili RAM: '+Math.round(st.heapInt/1024)+' KB (en düşük '+Math.round(st.heapIntMin/1024)+' KB) · PSRAM: '+Math.round(st.psram/1024)+' KB<br>Son açılış: '+(st.resetFault?'<span style="color:var(--poor)">'+esc(st.resetReason)+'</span>':esc(st.resetReason));authVis()}catch(e){$('hst').textContent='Bağlantı yok'}}
 const WXC=['#8b98a5','#f2c94c','#c9d6a3','#9aa7b4','#b0a999','#81d4fa','#4fa3f7','#e6edf3','#b388ff'];
@@ -337,6 +338,7 @@ $('wscan').onclick=async()=>{const b=$('wscan');b.disabled=true;$('wscs').textCo
   while(j.state=='running'&&Date.now()-t0<30000){await new Promise(r=>setTimeout(r,1000));j=await post('/api/wifi/scan',{})}
   wsShow(j)}catch(e){$('wscs').textContent='Tarama yapılamadı'}finally{b.disabled=false}};
 $('s_catWarn').onchange=()=>{if(!$('s_catWarn').checked&&!confirm('Uyarılar kapatılacak. Telsizin hangi frekansta yayın yaptığından siz sorumlusunuz.'))$('s_catWarn').checked=true};
+$('goHome').onclick=async()=>{try{await post('/api/konum/ev',{});msg('Ev lokatörüne dönüldü')}catch(e){}};
 $('recon').onclick=async()=>{try{await post('/api/cluster/reconnect',{});msg('Cluster yeniden bağlanıyor')}catch(e){}};
 $('wadd').onclick=async()=>{try{await post('/api/wifi/add',{ssid:$('w_ssid').value,pass:$('w_pass').value});$('w_ssid').value=$('w_pass').value='';$('w_pass').placeholder='';msg('Ağ kaydedildi');loadSettings()}catch(e){}};
 $('portal').onclick=async()=>{if(!confirm('Kurulum portalı açılsın mı? Web paneli portal kapanana kadar (en çok 5 dk) çalışmaz.'))return;try{const j=await post('/api/portal',{});msg(j.info)}catch(e){}};

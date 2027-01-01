@@ -15,7 +15,8 @@
 // Kalıcı ayarlar (config.h varsayılanları + NVS'teki değerler)
 struct Settings {
     char callsign[16];
-    char locator[8];
+    char locator[8];         // etkin lokatör (evde = homeLoc; sahada telefondan gelen)
+    char homeLoc[8];         // ev lokatörü: kullanıcının yazdığı, yedeğe giren (madde 48)
     char clusterHost[64];
     uint16_t clusterPort;
     char clusterLogin[16];
@@ -131,6 +132,7 @@ void settingsApply(const Settings &s, bool save = true);
 // save=true: NVS'e yazar (yalnız dahili yığınlı görevden: LVGL ya da web).
 // v önceden clkViewSanitize'dan geçmiş olmalı.
 void settingsSetClockView(uint8_t v, bool save);
+void settingsSetActiveLoc(const char *loc);   // madde 48: telefondan gelen konum; "" = eve dön
 
 // APRS-IS passcode (madde 32): Settings'te DEĞİL (yedeğe, JSON'a, ayar
 // kopyalarına girmez). Yalnız NVS "aprsPc" + RAM'de tek değer. Kod passcode

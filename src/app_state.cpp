@@ -1,5 +1,7 @@
 // app_state.cpp — paylaşılan verinin tanımı ve NVS (Preferences) kaydı
 #include "app_state.h"
+#include "hamcalc.h"
+#include "qth.h"
 #include <Preferences.h>
 #include <esp_heap_caps.h>
 #include "config.h"
@@ -65,6 +67,11 @@ void settingsLoad() {
     memset(&s, 0, sizeof(s));
     strlcpy(s.callsign,    p.getString("call",  STATION_CALLSIGN).c_str(), sizeof(s.callsign));
     strlcpy(s.locator,     p.getString("loc",   STATION_LOCATOR).c_str(),  sizeof(s.locator));
+    strlcpy(s.homeLoc, s.locator, sizeof(s.homeLoc));       // "loc" = ev (eski sürümlerle aynı anahtar)
+    {
+        String f = p.getString("floc", "");                 // saha lokatörü; boş = evde
+        if (f.length() && locValid(f.c_str())) qthSetActive(s.locator, s.homeLoc, f.c_str());
+    }
     strlcpy(s.clusterHost, p.getString("chost", CLUSTER_HOST).c_str(),     sizeof(s.clusterHost));
     s.clusterPort = p.getUShort("cport", CLUSTER_PORT);
     strlcpy(s.clusterLogin, p.getString("clog", CLUSTER_LOGIN).c_str(),    sizeof(s.clusterLogin));
@@ -131,7 +138,8 @@ void settingsSave() {
     Preferences p;
     p.begin(NVS_NS, false);
     p.putString("call",  s.callsign);
-    p.putString("loc",   s.locator);
+    p.putString("loc",   s.homeLoc);
+    p.putString("floc",  qthFieldToSave(s.locator, s.homeLoc));
     p.putString("chost", s.clusterHost);
     p.putUShort("cport", s.clusterPort);
     p.putString("clog",  s.clusterLogin);
@@ -205,6 +213,20 @@ void settingsSetClockView(uint8_t v, bool save) {
     xSemaphoreGive(g_dataMutex);
     if (save) settingsSave();
     g_settingsVersion = g_settingsVersion + 1;
+}
+
+// Madde 48: yalnız etkin lokatör kilit altında değişir; aynıysa NVS'e yazılmaz.
+void settingsSetActiveLoc(const char *loc) {
+    xSemaphoreTake(g_dataMutex, portMAX_DELAY);
+    char old[sizeof(g_settings.locator)];
+    strlcpy(old, g_settings.locator, sizeof(old));
+    qthSetActive(g_settings.locator, g_settings.homeLoc, loc);
+    bool changed = strcmp(old, g_settings.locator) != 0;
+    xSemaphoreGive(g_dataMutex);
+    if (!changed) return;
+    settingsSave();
+    g_settingsVersion = g_settingsVersion + 1;
+    Serial.println("[SET] Etkin lokator degisti");
 }
 
 // ---- APRS-IS passcode (madde 32) ----
