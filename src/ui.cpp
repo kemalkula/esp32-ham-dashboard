@@ -156,13 +156,11 @@ static void refreshStationPos() {
 //  tarama penceresi. Parmak, fırlatma ve animasyon hepsi LV_EVENT_SCROLL üretir.
 //  Sürerken uiTick'in ağır işleri (DX tablosu, etiketler, flash önbelleği) bekler.
 // ---------------------------------------------------------------------
-static uint32_t s_scrollMs = 0;
-static void onSetScroll(lv_event_t *) { s_scrollMs = lv_tick_get() | 1; }
+static ScrollHold s_scrollHold;
+static void onSetScroll(lv_event_t *) { shMark(s_scrollHold, lv_tick_get()); }
 static bool setScrolling() {
     if (SET_OLD) return false;
-    if (s_scrollMs && lv_tick_elaps(s_scrollMs) < 150) return true;
-    s_scrollMs = 0;
-    return setTab && lv_obj_is_scrolling(setTab);      // parmak basılı, sayfa duruyor
+    return shActive(s_scrollHold, lv_tick_get(), setTab && lv_obj_is_scrolling(setTab));
 }
 
 // ---------------------------------------------------------------------
@@ -2775,10 +2773,11 @@ static uint32_t    s_anLastSwitch = 0;
 static uint16_t    s_anSec = AN_DEFAULT_SEC;
 static lv_obj_t   *anSwitch, *anSlider, *anValue, *anSliderLbl;
 
+static lv_obj_t *swWin = nullptr;        // "Ağları tara" penceresi: açıkken gezinme durur
 static bool s_scrOffForAn = false;       // ekran koruyucu kapalıyken gezinme durur
 static void anTick(lv_timer_t *) {
     if (lv_scr_act() != s_main) return;
-    if (s_scrOffForAn) { s_anLastSwitch = lv_tick_get(); return; }
+    if (s_scrOffForAn || swWin) { s_anLastSwitch = lv_tick_get(); return; }
     if (s_kb && !lv_obj_has_flag(s_kb, LV_OBJ_FLAG_HIDDEN)) { s_anLastSwitch = lv_tick_get(); return; }
     int cur = lv_tabview_get_tab_act(s_tabview);
     uint32_t sinceTouch = lv_disp_get_inactive_time(nullptr);
@@ -3204,11 +3203,12 @@ static void onBatSwitch(lv_event_t *) {
 }
 
 // ---- Wi-Fi listesi ----
+// Soruda adı gösterilen ağ: soru açıkken liste web'den değişirse satır numarası başka ağa kayar
+static char s_wlDelSsid[WL_SSID_MAX + 1] = "";
 static void onWifiDelConfirm(lv_event_t *e) {
     lv_obj_t *mbox = lv_event_get_current_target(e);
-    int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (lv_msgbox_get_active_btn(mbox) == 0 && idx >= 0 && idx < WL_MAX) {   // "Evet"
-        if (wifiStoreRemoveSsid(wlSsidCopy[idx])) setMsg(wlStatus, true, "Ağ silindi");
+    if (lv_msgbox_get_active_btn(mbox) == 0) {                               // "Evet"
+        if (wifiStoreRemoveSsid(s_wlDelSsid)) setMsg(wlStatus, true, "Ağ silindi");
     }
     lv_msgbox_close_async(mbox);
 }
@@ -3217,7 +3217,8 @@ static void onWifiDel(lv_event_t *e) {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     static const char *btns[] = {"Evet", "Hayır", ""};
     char txt[80], name[WL_SSID_MAX + 1];
-    wlDisplayName(wlSsidCopy[idx], name, sizeof(name));
+    strlcpy(s_wlDelSsid, wlSsidCopy[idx], sizeof(s_wlDelSsid));
+    wlDisplayName(s_wlDelSsid, name, sizeof(name));
     snprintf(txt, sizeof(txt), "\"%s\" ağı silinsin mi?", name);
     lv_obj_t *mbox = lv_msgbox_create(nullptr, "Kayıtlı ağı sil", txt, btns, false);
     lv_obj_set_width(mbox, 460);
@@ -3245,13 +3246,11 @@ static void onWifiAdd(lv_event_t *) {
 // Şifre yalnız metin kutusunda durur; wifiStoreAdd'e doğrudan oradan verilir
 // (LVGL görevi, dahili yığın: NVS güvenli), kayda ve loga ayrıca kopyalanmaz.
 #define SW_SHOW_MAX 20
-static lv_obj_t   *swWin, *swList, *swStatus, *swScanBtn;      // liste sayfası
+static lv_obj_t   *swList, *swStatus, *swScanBtn;      // liste sayfası
 static lv_obj_t   *swForm, *swTitle, *swInfo, *swPass, *swEye, *swEyeLbl, *swMsg;   // şifre sayfası
 static WlScanItem *s_swItems = nullptr;                        // PSRAM, WIFI_SCAN_MAX öğe
 static int         s_swN = 0, s_swSel = -1;
 static bool        s_swWait = false;                           // sonuç bekleniyor
-
-static const char *swSelSsid() { return s_swSel >= 0 && s_swSel < s_swN ? s_swItems[s_swSel].ssid : ""; }
 
 // Kutudaki şifreyi LVGL'in tamponlarında da sıfırlayıp siler
 static void swWipePass() {
@@ -4307,6 +4306,7 @@ static void benchTick(lv_timer_t *t) {
         lv_timer_del(t);
         return;
     }
+    if (!s_benchOld) g_uiBusyMs = millis();        // dokunma yok: sat.cpp bekletmesi elle
     // Üçgen dalga: her evre baştan sona iner ve geri çıkar (aynı yol, aynı hız)
     const int32_t range = lv_obj_get_scroll_top(setTab) + lv_obj_get_scroll_bottom(setTab);
     const int32_t half = BENCH_PHASE_MS / 2, x = (int32_t)el < half ? (int32_t)el : BENCH_PHASE_MS - (int32_t)el;

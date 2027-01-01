@@ -76,6 +76,7 @@ void loop() {
 #else
     uint32_t next = lv_timer_handler();   // bir sonraki işe kadar ms
 #endif
+    if (lv_disp_get_inactive_time(nullptr) < 1000) g_uiBusyMs = millis();   // sat.cpp bekler (madde 46)
     lvglUnlock();
     if (next > 20) next = 20;
     if (next < 2)  next = 2;

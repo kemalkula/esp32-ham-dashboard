@@ -55,6 +55,7 @@ static void waitForWifi() {
 
 static volatile bool s_scanReq = false;      // "Ağları tara" isteği (web ya da ekran; bkz. scanService)
 static void scanServe(int n);                // biten taramayı isteğe yanıt olarak yayımlar
+static void scanFail(const char *why);
 
 static bool waitConnected(uint32_t timeoutMs) {
     uint32_t t0 = millis();
@@ -88,6 +89,8 @@ static void stopWebForPortal() {
 static void runPortal() {
     stopWebForPortal();
     g_wifiState = WS_PORTAL;
+    // Web durdurulurken (en çok 5 sn) gelen tarama isteği portal kapanana kadar askıda kalmasın
+    if (s_scanReq) { s_scanReq = false; scanFail("portal acildi"); }
     setIpStr("192.168.4.1");
 
     xSemaphoreTake(g_dataMutex, portMAX_DELAY);
@@ -476,11 +479,23 @@ protected:
     virtual size_t take(const char *b, size_t n) = 0;   // n'den az dönerse yazma hatası
 };
 
+class BodyHttp : public HTTPClient {
+public:
+    bool bodyToClose() const { return _transferEncoding == HTTPC_TE_IDENTITY && _size < 0; }   // uzunluk bildirilmedi
+};
+
 // http.GET()'ten sonra gövdeyi sink'e indirir; dönen: bayt sayısı ya da < 0 hata
-static int httpBodyTo(HTTPClient &http, GuardSink &sink) {
+static int httpBodyTo(BodyHttp &http, GuardSink &sink) {
     http.setTimeout(4000);               // parça başlığı beklenirken Stream uyumadan döner: 5 sn'lik watchdog'un altında
     ngStart(sink.guard, millis());       // süre gövdeden başlar (TLS el sıkışması sayılmaz)
-    int r = http.writeToStream(&sink);
+    int r;
+    NetworkClient *c = http.bodyToClose() ? http.getStreamPtr() : nullptr;
+    if (c) {
+        r = ngPumpToClose(http, *c, sink);
+        if (r < 0) { r = HTTPC_ERROR_STREAM_WRITE; c->stop(); }
+    } else {
+        r = http.writeToStream(&sink);
+    }
     http.setTimeout(HTTP_TIMEOUT_MS);    // aynı bağlantıdaki sonraki istek (TLE) eski süresiyle
     return r;
 }
@@ -514,7 +529,7 @@ static bool fetchSolar() {
     if (!body) body = (char *)heap_caps_malloc(CAP, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     WiFiClientSecure client;
     client.setInsecure();   // Sertifika doğrulanmıyor (bkz. README "Bilinen sınırlamalar")
-    HTTPClient http;
+    BodyHttp http;
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");
@@ -558,7 +573,7 @@ static bool fetchSolar() {
 //  Open-Meteo hava durumu (lib/wxparse: adres, JSON, WMO/pusula)
 // ---------------------------------------------------------------------
 static int httpGetTo(WiFiClient &client, const char *url, PsramSink &sink) {
-    HTTPClient http;
+    BodyHttp http;
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");
     if (!http.begin(client, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
@@ -645,7 +660,7 @@ static void fetchTles() {
     if (!body) { satTleFetchDone(0, "Bellek yok", millis()); return; }
     WiFiClientSecure c;
     c.setInsecure();                        // bkz. README "Bilinen sınırlamalar"
-    HTTPClient http;
+    BodyHttp http;
     http.setReuse(true);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");
@@ -698,7 +713,7 @@ static void fetchContests() {
     if (!p) { contestFetchEnd(HTTPC_ERROR_CONNECTION_REFUSED, false); return; }
     WiFiClientSecure c;
     c.setInsecure();                        // bkz. README "Bilinen sınırlamalar"
-    HTTPClient http;
+    BodyHttp http;
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setUserAgent("TelsizPanosu/1.0 (ESP32)");   // kişisel bilgi yok
     ContestSink sink(*p);

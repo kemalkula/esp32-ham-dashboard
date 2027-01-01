@@ -16,6 +16,7 @@ SemaphoreHandle_t g_lvglMutex = nullptr;
 
 Settings  g_settings;
 SolarData g_solar;
+volatile uint32_t g_uiBusyMs = 0;
 volatile uint32_t g_solarVersion = 0;
 volatile uint32_t g_settingsVersion = 0;
 volatile uint32_t g_spotVersion = 0;

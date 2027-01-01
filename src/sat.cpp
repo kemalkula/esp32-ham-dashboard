@@ -121,14 +121,30 @@ static int cmpAos(const void *a, const void *b) {
     return x < y ? -1 : x > y ? 1 : 0;
 }
 
+// Geçiş hesabı ~50 sn sürer ve iki çekirdeğin ortak önbelleğini doldurur: kartta
+// ölçüldü, bu sırada ekran çizimi 7-8 kat yavaşlıyor. Ekrana dokunulurken ve
+// fling sürerken bekler; hesap başına en çok SAT_HOLD_MAX_MS (hatırlatma gecikmesin).
+#define SAT_HOLD_MS      1500u
+#define SAT_HOLD_MAX_MS  120000u
+static uint32_t s_holdLeft = 0;
+
+static bool lookYield(void *ctx, int64_t t, double *az, double *el) {
+    while (s_holdLeft && millis() - g_uiBusyMs < SAT_HOLD_MS) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        s_holdLeft = s_holdLeft > 20 ? s_holdLeft - 20 : 0;
+    }
+    return satPropLookCb(ctx, t, az, el);
+}
+
 // 24 saatlik geçiş listesi (GEO hariç). Uzun sürer (yazılımsal double):
 // uydular arası görev bırakılır.
 static void computePasses(const Settings &s, time_t now) {
     SatPass *tmp = s_x->tmp;
     int n = 0;
+    s_holdLeft = SAT_HOLD_MAX_MS;
     for (int i = 0; i < SAT_COUNT; i++) {
         if (SAT_CATALOG[i].group == SG_GEO || !s_propOk[i] || !spSatEnabled(i, s.satGrp, s.satOn)) continue;
-        int k = spFindPasses(satPropLookCb, propOf(i), (int64_t)now, (int64_t)now + SAT_HORIZON_H * 3600, 60,
+        int k = spFindPasses(lookYield, propOf(i), (int64_t)now, (int64_t)now + SAT_HORIZON_H * 3600, 60,
                              (double)s.satEl, tmp, 8);
         for (int j = 0; j < k && n < SAT_PASS_MAX * 2; j++) {
             s_work[n].p = tmp[j];

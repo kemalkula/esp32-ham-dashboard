@@ -279,6 +279,24 @@ static void test_sekme_tazeleme() {
     TEST_ASSERT_TRUE(rgDue(w, true, false, 0x00000400u, 1000));
 }
 
+static void test_kaydirma_ertelemesi() {
+    ScrollHold h;
+    TEST_ASSERT_FALSE(shActive(h, 1000, true));                  // hiç kaydırılmadı
+    shMark(h, 1000);
+    TEST_ASSERT_TRUE(shActive(h, 1000, false));                  // aynı ms
+    TEST_ASSERT_TRUE(shActive(h, 1149, false));
+    TEST_ASSERT_FALSE(shActive(h, 1150, false));                 // bitti
+    TEST_ASSERT_FALSE(shActive(h, 1150, true));
+    shMark(h, 2000);
+    TEST_ASSERT_TRUE(shActive(h, 2000 + SH_HELD_MAX_MS - 1, true));   // parmak basılı, sayfa duruyor
+    TEST_ASSERT_FALSE(shActive(h, 2000 + SH_HELD_MAX_MS, true));      // takılı dokunma işleri sonsuza dek erteleyemez
+    TEST_ASSERT_FALSE(shActive(h, 2001 + SH_HELD_MAX_MS, true));
+    shMark(h, 9000);                                             // yeniden kaydırınca yine ertelenir
+    TEST_ASSERT_TRUE(shActive(h, 9001, true));
+    shMark(h, 0xFFFFFFF0u);                                      // millis() başa sarar
+    TEST_ASSERT_TRUE(shActive(h, 0x00000010u, false));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_harita_yapisi);
@@ -298,6 +316,7 @@ static int runAll() {
     RUN_TEST(test_ekran_koruyucu_karar);
     RUN_TEST(test_gecikmeli_kayit);
     RUN_TEST(test_sekme_tazeleme);
+    RUN_TEST(test_kaydirma_ertelemesi);
     return UNITY_END();
 }
 

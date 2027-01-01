@@ -80,3 +80,15 @@ struct RefreshGate {
     uint32_t last = 0;
 };
 bool rgDue(RefreshGate &g, bool visible, bool scrolling, uint32_t nowMs, uint32_t periodMs);
+
+// Kaydırma sürüyor mu: son kaydırma olayından SH_TAIL_MS sonrasına kadar; parmak
+// basılı ama sayfa duruyorsa en çok SH_HELD_MAX_MS (takılı kalan dokunma,
+// ertelenen işleri sonsuza dek bekletmesin).
+#define SH_TAIL_MS       150u
+#define SH_HELD_MAX_MS  5000u
+struct ScrollHold {
+    bool     on = false;
+    uint32_t last = 0;
+};
+void shMark(ScrollHold &h, uint32_t nowMs);                  // kaydırma olayı
+bool shActive(ScrollHold &h, uint32_t nowMs, bool held);     // held: sayfa hâlâ parmakta

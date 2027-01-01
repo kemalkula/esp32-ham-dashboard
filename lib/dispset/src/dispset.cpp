@@ -92,6 +92,13 @@ bool rgDue(RefreshGate &g, bool visible, bool scrolling, uint32_t nowMs, uint32_
     return true;
 }
 
+void shMark(ScrollHold &h, uint32_t nowMs) { h.on = true; h.last = nowMs; }
+
+bool shActive(ScrollHold &h, uint32_t nowMs, bool held) {
+    if (h.on && nowMs - h.last >= (held ? SH_HELD_MAX_MS : SH_TAIL_MS)) h.on = false;
+    return h.on;
+}
+
 uint8_t hdrClockMode(bool onClockTab, uint8_t clockView) {
     if (!onClockTab) return HDR_CLK_UTC;
     switch (clkViewSanitize(clockView)) {

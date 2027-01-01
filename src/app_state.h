@@ -86,6 +86,7 @@ extern SemaphoreHandle_t g_lvglMutex;   // LVGL çağrıları için (özyineleme
 
 extern Settings  g_settings;
 extern SolarData g_solar;
+extern volatile uint32_t g_uiBusyMs;        // ekrana son dokunma/kaydırma anı (millis); ağır hesap bekler
 extern volatile uint32_t g_solarVersion;    // her başarılı/başarısız çekimde artar
 extern volatile uint32_t g_settingsVersion; // ayar değişince artar (UI kendini tazeler)
 

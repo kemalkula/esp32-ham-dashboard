@@ -547,7 +547,7 @@ unall.ps1` 388 test 0 hata (yeni: `test_wifilist/test_tarama_tekillestirme`, `te
 
 **DX yarışma takvimi (2026-12-26, madde 44):** `pio run` **SUCCESS**, statik RAM **61 524 B** (%18.8), Flash **1 953 335 B** (%29.8). Çalışma anında ~250 KB **PSRAM** (üç tablo, ayrıştırıcı, satır dizini). Kendi dosyalarımızda derleyici uyarısı yok. Host testleri: **513 test, 0 hata** (yeni `test_contest` 20, MSVC + ASan; web JS 18). Ekran ayrıca gerçek LVGL 8.3 ile bilgisayarda çizdirilip düğme ve metin sığması gözle denetlendi.
 
-**Wi-Fi tarama, çekim koruması, AYARLAR kaydırması (2027-01-01, madde 43, 45, 46):** `pio run` **SUCCESS**, statik RAM **61 612 B** (%18.8, +88 B), Flash **1 957 275 B** (%29.9). `SCROLL_BENCH` derlemesi de temiz. Host testleri 522/522. Kartta denenmedi.
+**Wi-Fi tarama, çekim koruması, AYARLAR kaydırması (2027-01-01, madde 43, 45, 46):** `pio run` **SUCCESS**, statik RAM **61 660 B** (%18.8), Flash **1 957 687 B** (%29.9). Host testleri 527/527. Karta yüklendi; açılış temiz, dahili RAM en düşük 118 924 B. Asıl neden kartta ölçülerek bulundu: uydu geçiş hesabı (`sat` görevi, ~50 sn, açılışta ve 10 dk'da bir) ortak önbelleği doldurup çizimi 7-8 kat yavaşlatıyordu; artık ekrana dokunulurken bekliyor (`src/sat.cpp` `lookYield`, hesap başına en çok 120 sn). Ölçüm: 0,8-1,8 kare/sn -> 6,4-6,5 kare/sn, en uzun kare 1348 ms -> 192 ms. `-O2` ve IRAM denendi: %10-15 kazanç, ~20 KB dahili RAM kaybı; alınmadı.
 
 ### Font ve ülke tablosu üretimi
 
@@ -1077,7 +1077,7 @@ Web denemelerini bilgisayarda ve telefonda yapın; tarayıcı geliştirici araç
 209. **Bağlı değilken tarama (madde 43):** modem kapalıyken "Ağları tara" → liste yine gelir (süren bağlanma denemesi kesilir), seçilen ağ kaydedilince kart ona bağlanır. Web ve cihazdan aynı anda tarama: ikisi de aynı sonucu gösterir.
 210. **Ağ adındaki özel karakter (madde 43):** emojili bir erişim noktası adı `?` ile görünür, kaydedilince yine de bağlanır.
 211. **Çekimler (madde 45):** `[SOLAR] OK`, `[WX] OK`, uydu verisi ve `[TAKVIM] OK` eskisi gibi; bir gün boyunca bekçi zamanlayıcı kaynaklı yeniden başlama yok.
-212. **AYARLAR kaydırması (madde 46):** sayfayı yukarı/aşağı kaydırın; saniyede bir takılma azalmış olmalı. `SCROLL_BENCH` derlemesindeki `eski`/`yeni` satırlarını karşılaştırıp not edin.
+212. **AYARLAR kaydırması (madde 46):** sayfayı yukarı/aşağı kaydırın; 1 sn'lik donmalar olmamalı (~6 kare/sn). `SCROLL_BENCH` derlemesindeki `eski`/`yeni` satırlarını karşılaştırıp not edin.
 213. **AYARLAR yazıları (madde 46):** sekme açılınca Durum, APRS, CAT ve pil yazıları hemen güncel; RSSI ve boş RAM 5 sn'de bir değişir; kaydırırken donar, bırakınca tazelenir. Üst çubuk (saat, Wi-Fi, DXC, pil) her sekmede ve kaydırırken çalışır. Web'den pil ölçümünü açınca üst çubukta görünür.
 
 ## Yapılacaklar (kullanıcının seçtikleri, 2026-12-04)
@@ -1267,7 +1267,7 @@ Aşağıdaki "Sonraki adımlar" listesinden seçildi. 2026-12-05'te hepsi yazıl
 43. ~~**Cihaz ekranında Wi-Fi tarama**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 206-210): "Ağları tara" penceresi, web paneliyle ortak tarama (`wifiScanRequest`), listeden seçip şifreyle ekleme, liste doluysa uyarı.
 44. ~~**DX yarışma takvimi**~~ **yapıldı (2026-12-26), kartta doğrulanacak** (test listesi, madde 194-205): TAKVİM sekmesi, bkz. "Yarışma takvimi". Açık nokta: "Büyükler" listesinin seçimi kullanıcı tarafından onaylanmadı.
 45. ~~**Diğer internet çekimlerinde bekleme ve süre sınırı**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 211): hava, TLE, solar ve takvim ortak `GuardSink` / `httpBodyTo` (`src/net.cpp`) ile iner; sınırlar `lib/netguard`.
-46. ~~**AYARLAR kaydırmasındaki takılma**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 212-213): AYARLAR yazıları yalnız sekme açıkken, metin değişince ve kaydırma yokken yazılır; DX tablosu ve flash önbelleği kaydırma bitene kadar bekler; `SCROLL_BENCH` ölçümü. Yetmezse AYARLAR menüye bölünecek (ayrı onay).
+46. ~~**AYARLAR kaydırmasındaki takılma**~~ **yapıldı (2027-01-01), kartta doğrulanacak** (test listesi, madde 212-213): AYARLAR yazıları yalnız sekme açıkken, metin değişince ve kaydırma yokken yazılır; DX tablosu ve flash önbelleği kaydırma bitene kadar bekler; `SCROLL_BENCH` ölçümü. Uydu hesabı dokunma sırasında bekler (asıl neden). Kalan ~150 ms/kare tam sayfa çiziminden; AYARLAR'ı menüye bölmek ayrı onay ister.
 
 ## Sorun olursa yedeğe dönüş
 
